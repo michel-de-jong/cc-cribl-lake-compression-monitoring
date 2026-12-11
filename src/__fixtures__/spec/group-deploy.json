@@ -1,0 +1,33 @@
+{
+  "count": 1,
+  "items": [
+    {
+      "id": "goatCloudIanWg",
+      "name": "goatcloudianwg",
+      "cloud": {
+        "provider": "aws",
+        "region": "us-west-2"
+      },
+      "workerRemoteAccess": true,
+      "type": "stream",
+      "onPrem": false,
+      "estimatedIngestRate": 2048,
+      "provisioned": true,
+      "configVersion": "abc1234",
+      "workerCount": 3,
+      "incompatibleWorkerCount": 0,
+      "deployingWorkerCount": 0,
+      "lookupDeployments": [
+        {
+          "context": "cribl",
+          "lookups": [
+            {
+              "file": "customers.csv",
+              "deployedVersion": "lookup123"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

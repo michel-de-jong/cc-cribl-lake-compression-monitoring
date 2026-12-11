@@ -1,0 +1,38 @@
+{
+  "count": 2,
+  "items": [
+    {
+      "id": "goatCloudIanWg",
+      "name": "goatcloudianwg",
+      "cloud": {
+        "provider": "aws",
+        "region": "us-west-2"
+      },
+      "workerRemoteAccess": true,
+      "type": "stream",
+      "onPrem": false,
+      "estimatedIngestRate": 2048,
+      "provisioned": true,
+      "configVersion": "abc1234",
+      "workerCount": 3,
+      "incompatibleWorkerCount": 0,
+      "deployingWorkerCount": 0,
+      "lookupDeployments": []
+    },
+    {
+      "id": "goatOnPremIanWg",
+      "name": "goatonpremianwg",
+      "description": "Worker group in customer-managed deployment",
+      "workerRemoteAccess": true,
+      "type": "stream",
+      "onPrem": true,
+      "configVersion": "def5678",
+      "workerCount": 5,
+      "incompatibleWorkerCount": 0,
+      "deployingWorkerCount": 0,
+      "lookupDeployments": []
+    }
+  ],
+  "offset": 0,
+  "limit": 20
+}

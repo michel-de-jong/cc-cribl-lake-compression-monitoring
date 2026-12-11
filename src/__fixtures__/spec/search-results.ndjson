@@ -1,0 +1,2 @@
+{"isFinished":true,"offset":0,"limit":100,"persistedEventCount":2,"totalEventCount":2,"job":{"id":"1700000000456.Qw8sRtY","query":"dataset=\"acme_app_events\" | limit 100","earliest":"-24h","latest":"now","timezone":"UTC","timeCreated":1700000000000,"timeStarted":1700000000150,"timeCompleted":1700000002800,"status":"completed"}}
+{"_time":1700000002,"_raw":"GET /healthz 200","host":"acme-app-1","source":"acme_app_events","offset":0,"limit":20}

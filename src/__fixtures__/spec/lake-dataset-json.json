@@ -1,0 +1,11 @@
+{
+  "id": "web_access_logs",
+  "description": "Web server access logs",
+  "storageLocationId": "my-storage-location",
+  "format": "json",
+  "retentionPeriodInDays": 90,
+  "acceleratedFields": [
+    "host",
+    "status"
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "name": "cc-cribl-lake-compression-monitoring",
+  "private": true,
+  "version": "1.2.2",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build && apps build",
+    "lint": "oxlint",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "preview": "vite preview",
+    "package": "apps package",
+    "sync:package": "node scripts/sync-packaged-app.mjs",
+    "smoke": "vite build && node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "@capra/core": "^1.24.0",
+    "@capra/dx-tokens-postcss-plugin": "^0.4.0",
+    "@capra/icons": "^1.11.1",
+    "@capra/theme": "^2.0.2",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7"
+  },
+  "devDependencies": {
+    "@cribl/apps": "1.3.0",
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "^1.94.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0"
+  },
+  "displayName": "Cribl Lake Compression Monitoring",
+  "description": "Stored size, uncompressed size, compression ratio, and coverage for every Cribl Lake Dataset.",
+  "author": "mdejong@cribl.io",
+  "minLogStreamVersion": "4.20.3",
+  "cribl": {
+    "type": "app",
+    "appAuthMode": "legacy",
+    "createAppScriptVersion": "1.3.0"
+  },
+  "tags": {
+    "product": [
+      "lake",
+      "stream",
+      "search"
+    ]
+  }
+}

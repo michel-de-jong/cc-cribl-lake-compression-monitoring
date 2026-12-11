@@ -1,0 +1,159 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { PACK } from '../config.ts';
+import { installInGroup, sameCommit, uninstallFromGroup, type GroupRun } from './install.ts';
+
+describe('sameCommit', () => {
+  const full = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+
+  it('matches a short deployed version against the full commit, in either order', () => {
+    assert.equal(sameCommit('a1b2c3d', full), true);
+    assert.equal(sameCommit(full, 'a1b2c3d4e5f6'), true);
+    assert.equal(sameCommit(full, full), true);
+  });
+
+  it('rejects different commits, too-short prefixes, and missing values', () => {
+    assert.equal(sameCommit('abc1234', full), false);
+    assert.equal(sameCommit('a1b2', full), false);
+    assert.equal(sameCommit(undefined, full), false);
+    assert.equal(sameCommit('', full), false);
+  });
+});
+
+type Fake = {
+  inputs: { id: string; type: string; disabled?: boolean }[];
+  outputs: { id: string; type: string }[];
+  routes: { id: string; final?: boolean }[];
+  packs: { id: string }[];
+  pending: string[];
+  commits: { group: string; files: string[] }[];
+  deployed?: string;
+};
+
+const COMMIT = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+const realFetch = globalThis.fetch;
+let fake: Fake;
+
+const reply = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+const list = (items: unknown[]) => reply({ items, count: items.length });
+
+/** A Worker Group "wg1" that behaves like the Cribl API for the calls Setup makes. */
+function simulate(request: string | URL | Request, init?: RequestInit): Response {
+  const url = new URL(String(request), 'http://app.invalid');
+  const path = url.pathname.replace(/^\/api\/v1/, '');
+  const method = init?.method ?? 'GET';
+  const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+  const touch = (file: string) => !fake.pending.includes(file) && fake.pending.push(file);
+  const packDir = `groups/wg1/default/${PACK.id}/`;
+  switch (`${method} ${path}`) {
+    case 'GET /m/wg1/system/inputs':
+      return list(fake.inputs);
+    case 'GET /m/wg1/system/outputs':
+      return list(fake.outputs);
+    case 'POST /m/wg1/system/outputs':
+      fake.outputs.push(body);
+      touch('groups/wg1/local/cribl/outputs.yml');
+      return list([body]);
+    case `DELETE /m/wg1/system/outputs/${PACK.outputId}`:
+      fake.outputs = fake.outputs.filter((output) => output.id !== PACK.outputId);
+      touch('groups/wg1/local/cribl/outputs.yml');
+      return list([]);
+    case 'GET /m/wg1/routes/default':
+      return list([{ id: 'default', routes: fake.routes }]);
+    case 'PATCH /m/wg1/routes/default':
+      fake.routes = body.routes;
+      touch('groups/wg1/local/cribl/routes.yml');
+      return list([body]);
+    case 'GET /m/wg1/packs':
+      return list(fake.packs);
+    case 'POST /m/wg1/packs':
+      fake.packs.push({ id: body.id });
+      touch(packDir);
+      return list([body]);
+    case `DELETE /m/wg1/packs/${PACK.id}`:
+      fake.packs = [];
+      touch(packDir);
+      return list([]);
+    case `GET /m/wg1/p/${PACK.id}/pipelines`:
+    case `GET /m/wg1/p/${PACK.id}/system/outputs`:
+      return list([]);
+    case `POST /m/wg1/p/${PACK.id}/pipelines`:
+    case `PATCH /m/wg1/p/${PACK.id}/routes/default`:
+      return list([body]);
+    case 'GET /version/status':
+      return list([{ modified: fake.pending.filter((file) => !file.endsWith('/')), not_added: fake.pending.filter((file) => file.endsWith('/')) }]);
+    case 'POST /version/commit':
+      fake.commits.push({ group: body.group, files: body.files });
+      fake.pending = fake.pending.filter((file) => !body.files.includes(file));
+      return list([{ commit: COMMIT, branch: 'main' }]);
+    case 'PATCH /master/groups/wg1/deploy':
+      fake.deployed = body.version.slice(0, 7);
+      return list([]);
+    case 'GET /products/stream/groups/wg1':
+      return list([{ id: 'wg1', configVersion: fake.deployed, deployingWorkerCount: 0, workerCount: 2 }]);
+    default:
+      return reply({ message: `unexpected ${method} ${path}` }, 404);
+  }
+}
+
+beforeEach(() => {
+  fake = {
+    inputs: [{ id: 'CriblMetrics', type: 'criblmetrics' }],
+    outputs: [{ id: 'lake_web', type: 'cribl_lake' }],
+    routes: [{ id: 'catch_all', final: true }],
+    packs: [],
+    pending: ['groups/wg1/local/cribl/pipelines/other/conf.yml'],
+    commits: [],
+  };
+  globalThis.fetch = (async (request: string | URL | Request, init?: RequestInit) => simulate(request, init)) as typeof fetch;
+});
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const lastRun = () => {
+  let run: GroupRun | undefined;
+  return { report: (next: GroupRun) => (run = next), get: () => run };
+};
+
+describe('installInGroup and uninstallFromGroup', () => {
+  it('installs the Pack, Destination, and a non-final first Route, then commits only those changes and deploys', async () => {
+    const run = lastRun();
+    assert.equal(await installInGroup('wg1', run.report), true, JSON.stringify(run.get()?.steps));
+    assert.deepEqual(fake.routes.map((route) => route.id), [PACK.routeId, 'catch_all']);
+    assert.ok(fake.outputs.some((output) => output.id === PACK.outputId));
+    assert.deepEqual(fake.commits, [
+      { group: 'wg1', files: [`groups/wg1/default/${PACK.id}/`, 'groups/wg1/local/cribl/outputs.yml', 'groups/wg1/local/cribl/routes.yml'] },
+    ]);
+    assert.deepEqual(fake.pending, ['groups/wg1/local/cribl/pipelines/other/conf.yml']);
+    assert.equal(fake.deployed, COMMIT.slice(0, 7));
+  });
+
+  it('stops before writing when routes.yml already has uncommitted changes', async () => {
+    fake.pending.push('groups/wg1/local/cribl/routes.yml');
+    const run = lastRun();
+    assert.equal(await installInGroup('wg1', run.report), false);
+    assert.match(run.get()?.steps[0].detail ?? '', /Uncommitted changes in groups\/wg1\/local\/cribl\/routes\.yml/);
+    assert.deepEqual(fake.packs, []);
+  });
+
+  it('stops when the Cribl Internal metrics Source is disabled, without enabling it', async () => {
+    fake.inputs[0].disabled = true;
+    const run = lastRun();
+    assert.equal(await installInGroup('wg1', run.report), false);
+    assert.match(run.get()?.steps[0].detail ?? '', /disabled/);
+    assert.equal(fake.inputs[0].disabled, true);
+  });
+
+  it('uninstall removes the Route, Destination, and Pack and commits the removals', async () => {
+    await installInGroup('wg1', () => {});
+    fake.commits = [];
+    const run = lastRun();
+    assert.equal(await uninstallFromGroup('wg1', run.report), true, JSON.stringify(run.get()?.steps));
+    assert.deepEqual(fake.routes.map((route) => route.id), ['catch_all']);
+    assert.ok(!fake.outputs.some((output) => output.id === PACK.outputId));
+    assert.deepEqual(fake.packs, []);
+    assert.equal(fake.commits.length, 1);
+  });
+});

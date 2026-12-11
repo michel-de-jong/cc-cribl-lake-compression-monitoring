@@ -1,0 +1,97 @@
+# Every Cribl API path the App calls. Cribl grants these to every user the App is shared with. Strict mode is off by
+# default (package.json appAuthMode: legacy); if an admin turns it on, anything not listed returns 403.
+# src/api/policies.test.ts fails when a client calls a path that is not declared here.
+# Use '*' for variable segments such as the Worker Group ID: the platform does not expand ':name' placeholders.
+# A list response only contains the items the App may GET individually, so every list we read has a GET on '<list>/*'
+# (or on the one item we look for).
+#
+# Read access (Overview and Diagnostics) and write access (Setup) are both declared, so every user the App is shared
+# with can run Setup and Uninstall. Writes are limited to the metrics Dataset in lake "default", the App's own Pack,
+# its own Destination, the "default" routing table, committing and deploying Worker Groups, and the App's own saved
+# searches. The App KV store (snapshot, settings, saved ages) needs no policy.
+policies:
+  # Cribl version and Leader metrics (Diagnostics)
+  - object: '/system/info'
+    actions: ['GET']
+  - object: '/system/metrics/query'
+    actions: ['POST']
+
+  # Lake Datasets: stored size per Dataset; Setup creates the metrics Dataset
+  - object: '/products/lake/lakes/default/datasets'
+    actions: ['GET', 'POST']
+  - object: '/products/lake/lakes/default/datasets/*'
+    actions: ['GET']
+
+  # Stream Worker Groups: list and deploy status
+  - object: '/products/stream/groups'
+    actions: ['GET']
+  - object: '/products/stream/groups/*'
+    actions: ['GET']
+
+  # Sources: find the built-in Cribl Internal metrics Source (read only; Setup never changes it)
+  - object: '/m/*/system/inputs'
+    actions: ['GET']
+  - object: '/m/*/system/inputs/*'
+    actions: ['GET']
+
+  # Destinations: map Cribl Lake Destinations to Datasets; Setup creates the App's own Destination
+  - object: '/m/*/system/outputs'
+    actions: ['GET', 'POST']
+  - object: '/m/*/system/outputs/*'
+    actions: ['GET']
+  - object: '/m/*/system/outputs/lake_compression_metrics_writer'
+    actions: ['PATCH', 'DELETE']
+
+  # The group's "default" routing table: Setup adds the App's Route first, Uninstall removes it
+  - object: '/m/*/routes/default'
+    actions: ['GET', 'PATCH']
+
+  # Packs: find, create, and remove the App's Pack
+  - object: '/m/*/packs'
+    actions: ['GET', 'POST']
+  - object: '/m/*/packs/cribl-lake-compression-metrics'
+    actions: ['GET', 'DELETE']
+
+  # Contents of the App's Pack: the rollup Pipeline and the Pack's route
+  - object: '/m/*/p/cribl-lake-compression-metrics/pipelines'
+    actions: ['GET', 'POST']
+  - object: '/m/*/p/cribl-lake-compression-metrics/pipelines/*'
+    actions: ['GET', 'PATCH']
+  - object: '/m/*/p/cribl-lake-compression-metrics/routes/*'
+    actions: ['PATCH']
+  # Removes the Destination that App versions before 1.1.0 created inside the Pack
+  - object: '/m/*/p/cribl-lake-compression-metrics/system/outputs'
+    actions: ['GET']
+  - object: '/m/*/p/cribl-lake-compression-metrics/system/outputs/*'
+    actions: ['GET']
+  - object: '/m/*/p/cribl-lake-compression-metrics/system/outputs/lake_compression_metrics_writer'
+    actions: ['DELETE']
+
+  # Scoped commit and deploy, on the Leader
+  - object: '/version/status'
+    actions: ['GET']
+  - object: '/version/commit'
+    actions: ['POST']
+  - object: '/master/groups/*/deploy'
+    actions: ['PATCH']
+
+  # Cribl Search: volume and age Searches, Diagnostics queries, and reading the results of the App's scheduled runs
+  # (GET lists scheduled jobs to find the latest run; the list holds only jobs the GET on 'jobs/*' allows)
+  - object: '/m/default_search/search/jobs'
+    actions: ['GET', 'POST']
+  - object: '/m/default_search/search/jobs/*'
+    actions: ['GET']
+  - object: '/m/default_search/search/jobs/*/results'
+    actions: ['GET']
+  # Scheduled saved searches (Settings, Preferences): the App can create and read saved searches, but change or
+  # delete only its own three
+  - object: '/m/default_search/search/saved'
+    actions: ['GET', 'POST']
+  - object: '/m/default_search/search/saved/*'
+    actions: ['GET']
+  - object: '/m/default_search/search/saved/cc_lake_compression_history'
+    actions: ['PATCH', 'DELETE']
+  - object: '/m/default_search/search/saved/cc_lake_compression_pack'
+    actions: ['PATCH', 'DELETE']
+  - object: '/m/default_search/search/saved/cc_lake_compression_files'
+    actions: ['PATCH', 'DELETE']

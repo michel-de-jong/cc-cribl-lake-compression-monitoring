@@ -1,0 +1,54 @@
+# Changelog
+
+## 1.2.2
+
+- Fix: setting up the scheduled refresh failed with HTTP 400 because the saved search names contained a colon, which Cribl Search rejects. Names now use only letters, digits, spaces, and hyphens.
+- Scheduled refresh: a **Custom cron per Search** option gives each saved search its own cron expression, checked as you type, with its runs per day and a warning for volume Searches that run more than hourly.
+- The Dataset page has a **Back to Overview** button that returns to the Overview with its filter and sort.
+
+## 1.2.1
+
+- Strict mode is off by default (`appAuthMode: legacy`), so upgrading the App no longer turns it back on. Calls run with the signed-in user's permissions plus the paths in `policies.yml`.
+- Removed an unused icon file from the package.
+
+## 1.2.0
+
+- Opening the App shows the last Overview right away, saved in the App's KV store. It runs Searches only on Refresh, or when there is neither a saved view nor a scheduled run.
+- Scheduled refresh in **Settings, Preferences**: saved searches in Cribl Search measure the volume every hour, 4 hours, 12 hours, or day. The Overview reads their stored results instead of running Searches. Optional daily small-file detection.
+- A page per Dataset: daily volume, feeds, warnings, file sizes, stored size at full retention, and estimated storage cost.
+- Estimated Cribl Lake storage cost in credits per month, now and at full retention, at a configurable rate (list rates for Cribl-managed and self-managed storage, or a custom rate).
+- Small files are flagged on the Overview and the Dataset page with the recommended Max file open time and Max file idle time. Counts come from the daily files Search or the last Diagnostics File sizes run, which is now saved.
+- The missing-Pack warning and the Setup recommendation appear only when the Pack would change a number, that is when Stream's own metrics leave held days estimated.
+- Measured and held days show tenths below 100 days, so a gap of a few hours is visible.
+- New policies for the scheduled jobs list and the App's three saved searches.
+- `npm run smoke`: headless Chrome against a mocked API checks that pages render and that reopening the Overview starts no Search.
+
+## 1.1.4
+
+- Explain ratios below 1:1 (small files and per-file overhead) and add the Diagnostics File sizes check.
+
+## 1.1.3
+
+- Drop the duplicate `data_insights` copy of every metric in `cribl_metrics`, which doubled the uncompressed size.
+- Find each Dataset's oldest event with a few small Searches and save it, instead of guessing its age from the first metric.
+- Diagnostics: Stream events vs. stored events.
+
+## 1.1.2
+
+- Compare like with like: the uncompressed size covers the data the Dataset holds, with unmeasured days estimated from the average daily volume and marked Estimated.
+- Read up to about 30 days of volume history from Stream's `cribl_metrics`.
+
+## 1.1.1
+
+- Setup reuses the built-in Cribl Internal metrics Source through a Route in each Worker Group.
+
+## 1.0.3 to 1.0.8
+
+- Setup is re-runnable and finds the App's Pack. It updates existing Pack items and matches short deploy hashes.
+- Policies use `*` for variable segments, and `/products/stream/groups/*` is declared.
+- The metrics Dataset is renamed to `cc_lake_compression_metrics` (`lake_` is a reserved prefix).
+- Fixed a Setup page crash and shortened the Documentation page.
+
+## 1.0.2
+
+- First installable release. The packaged App now ships from `main`.

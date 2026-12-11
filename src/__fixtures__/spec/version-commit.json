@@ -1,0 +1,23 @@
+{
+  "count": 1,
+  "items": [
+    {
+      "author": {
+        "email": "admin@example.com",
+        "name": "Admin User"
+      },
+      "branch": "main",
+      "commit": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+      "files": {
+        "modified": [
+          "groups/default/local/cribl/pipelines/http_input/conf.yml"
+        ]
+      },
+      "summary": {
+        "changes": 1,
+        "insertions": 5,
+        "deletions": 2
+      }
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "count": 1,
+  "items": [
+    {
+      "not_added": [],
+      "conflicted": [],
+      "created": [],
+      "deleted": [],
+      "modified": [
+        "groups/default/local/cribl/pipelines/http_input/conf.yml"
+      ],
+      "renamed": [],
+      "staged": [],
+      "files": [
+        {
+          "path": "groups/default/local/cribl/pipelines/http_input/conf.yml",
+          "index": "M",
+          "working_dir": " "
+        }
+      ],
+      "ahead": 0,
+      "behind": 0,
+      "current": "main"
+    }
+  ]
+}

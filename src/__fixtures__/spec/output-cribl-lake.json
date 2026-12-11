@@ -1,0 +1,5 @@
+{
+  "id": "cribl-lake-output",
+  "type": "cribl_lake",
+  "dataset": "my-dataset"
+}
