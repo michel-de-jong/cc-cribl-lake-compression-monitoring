@@ -235,22 +235,36 @@ export async function installInGroup(groupId: string, report: Reporter): Promise
         note(`Uses the built-in Source ${source.source.id}; it is not changed.`);
       },
       async ({ note }) => {
-        const existing = (await listPacks(groupId)).find((pack) => pack.id === PACK.id);
+        const pack = { id: PACK.id, version: PACK.version, displayName: PACK.displayName, description: PACK.description, author: PACK.author };
+        const installedVersion = async () => (await listPacks(groupId)).find((item) => item.id === PACK.id)?.version;
+        const replace = async (from: string) => {
+          let refused = '';
+          try {
+            await createEmptyPack(groupId, { ...pack, force: true });
+          } catch (error) {
+            refused = `: ${errorMessage(error)}`;
+          }
+          const now = await installedVersion();
+          note(
+            now === PACK.version
+              ? `Pack ${PACK.id} upgraded from ${from} to ${PACK.version}; the next step adds its Pipeline and route again.`
+              : `Pack ${PACK.id} could not be upgraded to ${PACK.version} (Cribl reports ${now ?? 'no version'}${refused}); its configuration is refreshed in the next step.`,
+          );
+        };
+        const existing = (await listPacks(groupId)).find((item) => item.id === PACK.id);
+        if (existing?.version === PACK.version) {
+          note(`Pack ${PACK.id} ${PACK.version} already installed; its configuration is refreshed in the next step.`);
+          return;
+        }
         if (existing) {
-          note(`Pack ${PACK.id} ${existing.version ?? ''} already installed; its configuration is refreshed in the next step.`);
+          await replace(existing.version ?? 'an unknown version');
           return;
         }
         try {
-          await createEmptyPack(groupId, {
-            id: PACK.id,
-            version: PACK.version,
-            displayName: PACK.displayName,
-            description: PACK.description,
-            author: PACK.author,
-          });
+          await createEmptyPack(groupId, pack);
         } catch (error) {
           if (!alreadyExists(error)) throw error;
-          note(`Pack ${PACK.id} already installed; its configuration is refreshed in the next step.`);
+          await replace('a version the App cannot read');
           return;
         }
         note(`Created Pack ${PACK.id} ${PACK.version}.`);

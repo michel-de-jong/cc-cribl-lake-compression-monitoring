@@ -24,7 +24,9 @@ type Fake = {
   inputs: { id: string; type: string; disabled?: boolean }[];
   outputs: { id: string; type: string }[];
   routes: { id: string; final?: boolean }[];
-  packs: { id: string }[];
+  packs: { id: string; version?: string }[];
+  /** When set, the fake ignores `force` like a Cribl version that cannot overwrite a Pack. */
+  ignoreForce?: boolean;
   pending: string[];
   commits: { group: string; files: string[] }[];
   deployed?: string;
@@ -67,7 +69,10 @@ function simulate(request: string | URL | Request, init?: RequestInit): Response
     case 'GET /m/wg1/packs':
       return list(fake.packs);
     case 'POST /m/wg1/packs':
-      fake.packs.push({ id: body.id });
+      if (fake.packs.some((pack) => pack.id === body.id) && (!body.force || fake.ignoreForce)) {
+        return reply({ message: `Pack ${body.id} already exists` }, 400);
+      }
+      fake.packs = [...fake.packs.filter((pack) => pack.id !== body.id), { id: body.id, version: body.version }];
       touch(packDir);
       return list([body]);
     case `DELETE /m/wg1/packs/${PACK.id}`:
@@ -128,6 +133,31 @@ describe('installInGroup and uninstallFromGroup', () => {
     ]);
     assert.deepEqual(fake.pending, ['groups/wg1/local/cribl/pipelines/other/conf.yml']);
     assert.equal(fake.deployed, COMMIT.slice(0, 7));
+  });
+
+  it('upgrades an installed Pack with another version and says so', async () => {
+    fake.packs = [{ id: PACK.id, version: '1.0.0' }];
+    const run = lastRun();
+    assert.equal(await installInGroup('wg1', run.report), true, JSON.stringify(run.get()?.steps));
+    assert.deepEqual(fake.packs, [{ id: PACK.id, version: PACK.version }]);
+    assert.equal(run.get()?.steps[1].detail, `Pack ${PACK.id} upgraded from 1.0.0 to ${PACK.version}; the next step adds its Pipeline and route again.`);
+    assert.ok(fake.commits[0].files.includes(`groups/wg1/default/${PACK.id}/`));
+  });
+
+  it('leaves a Pack with the current version in place', async () => {
+    fake.packs = [{ id: PACK.id, version: PACK.version }];
+    const run = lastRun();
+    assert.equal(await installInGroup('wg1', run.report), true, JSON.stringify(run.get()?.steps));
+    assert.equal(run.get()?.steps[1].detail, `Pack ${PACK.id} ${PACK.version} already installed; its configuration is refreshed in the next step.`);
+  });
+
+  it('reports the version Cribl kept when it cannot overwrite the Pack, and still refreshes it', async () => {
+    fake.packs = [{ id: PACK.id, version: '1.0.0' }];
+    fake.ignoreForce = true;
+    const run = lastRun();
+    assert.equal(await installInGroup('wg1', run.report), true, JSON.stringify(run.get()?.steps));
+    assert.match(run.get()?.steps[1].detail ?? '', /could not be upgraded to .* \(Cribl reports 1\.0\.0: .*already exists.*\); its configuration is refreshed/);
+    assert.deepEqual(fake.packs, [{ id: PACK.id, version: '1.0.0' }]);
   });
 
   it('stops before writing when routes.yml already has uncommitted changes', async () => {

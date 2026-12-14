@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.4
+
+- Pack version 1.2.0, for the Cribl Lake-only Route filter from 1.2.3.
+- Setup upgrades an installed Pack whose version differs from the App's: it replaces it with an empty Pack of the new version (`POST /packs` with `force`) and adds the Pipeline and route again before the commit. Until now an installed Pack kept the version it was first installed with. The run log shows the old and new version, or the version Cribl kept if it could not overwrite the Pack.
+- Diagnostics: **Setup in each Worker Group** flags a group whose Pack version differs from the App's.
+- A test fails when the Pack, its Route, or its Destination changes without a Pack version bump.
+
 ## 1.2.3
 
 - The Pack's Route now copies `total.out_bytes` of Cribl Lake Destinations only. Other Destination types count bytes differently and never entered the ratio, but their rows were stored in `cc_lake_compression_metrics`. Run Setup again in each Worker Group to apply it; Diagnostics flags a Route from an earlier version.
