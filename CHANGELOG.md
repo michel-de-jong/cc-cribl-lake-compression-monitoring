@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.5
+
+- Fix: the Pack upgrade from 1.2.4 failed, because Cribl does not overwrite an empty Pack (`force` only applies when installing from a source). Setup now removes the App's Pack and creates it again at the new version, then adds the Pipeline and route, all before the single commit and deploy, so Workers keep the old Pack until the new one is complete.
+- If Cribl refuses the removal, Setup keeps the installed Pack and refreshes it as before. If creating the new Pack fails, Setup stops before committing, says so, and the next run creates it. A Pack whose version the App cannot read is never removed.
+- The Setup confirmation says that a Pack with another version is removed and created again.
+
 ## 1.2.4
 
 - Pack version 1.2.0, for the Cribl Lake-only Route filter from 1.2.3.

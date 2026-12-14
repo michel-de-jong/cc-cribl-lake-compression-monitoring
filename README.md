@@ -264,7 +264,7 @@ README.md
 ## Versioning And Releases
 
 * Semantic versioning. The App version is in `package.json`; the Pack version is in `src/config.ts`. Bump the Pack version whenever the Pack, its Route, or its Destination changes; a test fails until you do.
-* Setup refreshes the Pack configuration on every run, so upgrading the App and running Setup again updates the Pack. When the installed Pack has another version, Setup replaces it with an empty Pack of the App's version and adds the Pipeline and route again, in the same commit and deploy. The run log shows both versions, and Diagnostics flags a group whose Pack version differs.
+* Setup refreshes the Pack configuration on every run, so upgrading the App and running Setup again updates the Pack. When the installed Pack has another version, Setup removes it and creates it again at the App's version (Cribl cannot overwrite an empty Pack), then adds the Pipeline and route. Workers keep the old Pack until the single commit and deploy at the end of the run. If Cribl refuses the removal, Setup keeps the old Pack and refreshes it as before; if creating the new Pack fails, Setup stops before committing and the next run creates it. The run log shows both versions, and Diagnostics flags a group whose Pack version differs.
 
 ## Contributing
 
@@ -280,7 +280,7 @@ No license has been chosen yet.
 |---|---|
 | App Name | Cribl Lake Compression Monitoring |
 | App ID | cc-cribl-lake-compression-monitoring |
-| Version | 1.2.4 |
+| Version | 1.2.5 |
 | Author | Internal Team |
 | Support Model | internal-only |
 | Support Label | Internal Only |

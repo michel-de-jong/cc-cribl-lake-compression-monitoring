@@ -46,7 +46,7 @@ policies:
   - object: '/m/*/routes/default'
     actions: ['GET', 'PATCH']
 
-  # Packs: find, create, and remove the App's Pack
+  # Packs: find, create, and remove the App's Pack (Setup upgrades it by removing and creating it again)
   - object: '/m/*/packs'
     actions: ['GET', 'POST']
   - object: '/m/*/packs/cribl-lake-compression-metrics'

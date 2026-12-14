@@ -236,35 +236,36 @@ export async function installInGroup(groupId: string, report: Reporter): Promise
       },
       async ({ note }) => {
         const pack = { id: PACK.id, version: PACK.version, displayName: PACK.displayName, description: PACK.description, author: PACK.author };
-        const installedVersion = async () => (await listPacks(groupId)).find((item) => item.id === PACK.id)?.version;
-        const replace = async (from: string) => {
-          let refused = '';
-          try {
-            await createEmptyPack(groupId, { ...pack, force: true });
-          } catch (error) {
-            refused = `: ${errorMessage(error)}`;
-          }
-          const now = await installedVersion();
-          note(
-            now === PACK.version
-              ? `Pack ${PACK.id} upgraded from ${from} to ${PACK.version}; the next step adds its Pipeline and route again.`
-              : `Pack ${PACK.id} could not be upgraded to ${PACK.version} (Cribl reports ${now ?? 'no version'}${refused}); its configuration is refreshed in the next step.`,
-          );
-        };
         const existing = (await listPacks(groupId)).find((item) => item.id === PACK.id);
-        if (existing?.version === PACK.version) {
-          note(`Pack ${PACK.id} ${PACK.version} already installed; its configuration is refreshed in the next step.`);
+        const from = existing?.version;
+        if (existing && (from === PACK.version || typeof from !== 'string')) {
+          note(`Pack ${PACK.id}${from ? ` ${from}` : ''} already installed; its configuration is refreshed in the next step.`);
           return;
         }
         if (existing) {
-          await replace(existing.version ?? 'an unknown version');
+          // Cribl cannot overwrite an empty Pack, so an upgrade is a removal plus a new Pack. Neither reaches the
+          // Workers before the commit and deploy at the end of this run, when the next steps have rebuilt its contents.
+          try {
+            await deletePack(groupId, PACK.id);
+          } catch (error) {
+            note(`Pack ${PACK.id} ${from} could not be upgraded to ${PACK.version} (${errorMessage(error)}); its configuration is refreshed in the next step.`);
+            return;
+          }
+          try {
+            await createEmptyPack(groupId, pack);
+          } catch (error) {
+            throw new StepFailed(
+              `Removed Pack ${PACK.id} ${from} to upgrade it, but creating ${PACK.version} failed: ${errorMessage(error)}. Nothing was committed or deployed, so the Workers still run ${from}. Run Setup again to create the Pack.`,
+            );
+          }
+          note(`Pack ${PACK.id} upgraded from ${from} to ${PACK.version} (removed and created again); the next step adds its Pipeline and route.`);
           return;
         }
         try {
           await createEmptyPack(groupId, pack);
         } catch (error) {
           if (!alreadyExists(error)) throw error;
-          await replace('a version the App cannot read');
+          note(`Pack ${PACK.id} already installed; its configuration is refreshed in the next step.`);
           return;
         }
         note(`Created Pack ${PACK.id} ${PACK.version}.`);

@@ -59,8 +59,6 @@ export type PackCreateBody = {
   displayName: string;
   description: string;
   author: string;
-  /** Overwrite an existing Pack with the same ID. */
-  force?: boolean;
 };
 
 export async function createEmptyPack(groupId: string, body: PackCreateBody): Promise<void> {
