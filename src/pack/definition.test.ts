@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import versionStatus from '../__fixtures__/spec/version-status.json' with { type: 'json' };
 import { METRICS_DATASET_ID, PACK } from '../config.ts';
@@ -26,18 +25,6 @@ function matches(filter: string, event: Record<string, unknown>): boolean {
   const names = ['__inputId', '_metric', 'output'];
   return Boolean(new Function(...names, `return (${filter});`)(...names.map((name) => event[name])));
 }
-
-describe('PACK.version', () => {
-  it('changes whenever what Setup installs changes', () => {
-    const installed = { pack: { ...PACK, version: undefined }, components: buildPackComponents('wg1') };
-    const fingerprint = createHash('sha256').update(JSON.stringify(installed)).digest('hex').slice(0, 16);
-    assert.deepEqual(
-      { version: PACK.version, fingerprint },
-      { version: '1.2.0', fingerprint: '4c51a375e21b756f' },
-      'The Pack, its Route, or its Destination changed: bump PACK.version in src/config.ts, then update both values here.',
-    );
-  });
-});
 
 describe('routeFilter', () => {
   const filter = routeFilter();

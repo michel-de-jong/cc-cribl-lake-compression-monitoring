@@ -35,8 +35,7 @@ export const LAKE_OUTPUT_PREFIX = 'cribl_lake:';
  */
 export const PACK = {
   id: 'cribl-lake-compression-metrics',
-  /** Bump whenever what Setup installs changes; Setup replaces an installed Pack whose version differs. */
-  version: '1.2.0',
+  version: '1.1.0',
   displayName: 'Cribl Lake Compression Metrics',
   description:
     'Rolls up total.out_bytes per Cribl Lake Destination for the Cribl Lake Compression Monitoring App, which writes them to a Lake Dataset.',

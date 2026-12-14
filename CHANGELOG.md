@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.7
+
+- Setup no longer tries to change the installed Pack's version. It refreshes the Pack's configuration in place, as in 1.2.3, and never removes or reinstalls the Pack. The upgrade attempts from 1.2.4 to 1.2.6, the version check in Diagnostics, and the Pack version test are removed. The Pack version for new installs is back to 1.1.0.
+- The Cribl Lake-only Route filter from 1.2.3 stays; running Setup applies it.
+
 ## 1.2.6
 
 - Fix: the Pack upgrade from 1.2.5 failed, because Cribl does not remove a Pack that a Route references ("Cannot uninstall Pack since it is being referenced by the route"). Setup now takes the App's Route out first, the same order Uninstall uses, removes and creates the Pack, and the next steps put the Route back. It all stays uncommitted until the single commit and deploy at the end of the run.

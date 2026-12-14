@@ -212,7 +212,7 @@ export function SetupTab() {
                 : `Create the Lake Dataset ${METRICS_DATASET_ID} (${METRICS_RETENTION_DAYS} days retention, JSON).`}
             </li>
             <li>
-              {`In ${selectedIds.join(', ')}: create or update the Pack ${PACK.id} ${PACK.version} (a ${PACK.rollupWindow} rollup Pipeline) and the Cribl Lake Destination ${PACK.outputId}, which writes to ${METRICS_DATASET_ID}. An installed Pack with another version is removed and created again at ${PACK.version}, with the App's Route taken out meanwhile and put back, in the same commit.`}
+              {`In ${selectedIds.join(', ')}: create or update the Pack ${PACK.id} ${PACK.version} (a ${PACK.rollupWindow} rollup Pipeline) and the Cribl Lake Destination ${PACK.outputId}, which writes to ${METRICS_DATASET_ID}.`}
             </li>
             <li>
               {`Add the Route ${PACK.routeId} at the top of the ${PACK.routeTable} routing table. It copies total.out_bytes of Cribl Lake Destinations from the built-in Cribl Internal metrics Source through the Pack. It is not final, so your other Routes still receive every event. The Source itself is not changed.`}

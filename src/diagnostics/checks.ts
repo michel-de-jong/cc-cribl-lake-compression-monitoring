@@ -193,7 +193,6 @@ const packHealthCheck: Check = {
         const hasOutput = outputs.some((output) => output.id === PACK.outputId);
         raw[group.id] = { source: source.source, route, routeIndex, hasOutput };
         const problems = [
-          typeof group.pack.version === 'string' && group.pack.version !== PACK.version && `this App installs Pack ${PACK.version}; run Setup again`,
           source.state !== 'ok' && `Cribl Internal metrics Source: ${source.state}`,
           !route && 'Route missing',
           route?.disabled === true && 'Route disabled',

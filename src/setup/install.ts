@@ -235,47 +235,19 @@ export async function installInGroup(groupId: string, report: Reporter): Promise
         note(`Uses the built-in Source ${source.source.id}; it is not changed.`);
       },
       async ({ note }) => {
-        const pack = { id: PACK.id, version: PACK.version, displayName: PACK.displayName, description: PACK.description, author: PACK.author };
-        const existing = (await listPacks(groupId)).find((item) => item.id === PACK.id);
-        const from = existing?.version;
-        if (existing && (from === PACK.version || typeof from !== 'string')) {
-          note(`Pack ${PACK.id}${from ? ` ${from}` : ''} already installed; its configuration is refreshed in the next step.`);
-          return;
-        }
+        const existing = (await listPacks(groupId)).find((pack) => pack.id === PACK.id);
         if (existing) {
-          // Cribl cannot overwrite an empty Pack and refuses to remove one a Route references, so the upgrade takes the
-          // App's Route out, removes the Pack, and creates it again; the next steps rebuild the Pack and put the Route back.
-          // None of it reaches the Workers before the commit and deploy at the end of this run.
-          const table = await getRouteTable(groupId, PACK.routeTable);
-          const routed = table.routes.some((route) => route.id === PACK.routeId);
-          const restoreRoute = async () => !routed || (await updateRouteTable(groupId, table).then(() => true, () => false));
-          try {
-            if (routed) await updateRouteTable(groupId, withAppRoute(table, undefined));
-            await deletePack(groupId, PACK.id);
-          } catch (error) {
-            await restoreRoute();
-            note(`Pack ${PACK.id} ${from} could not be upgraded to ${PACK.version} (${errorMessage(error)}); its configuration is refreshed in the next step.`);
-            return;
-          }
-          try {
-            await createEmptyPack(groupId, pack);
-          } catch (error) {
-            const restored = await restoreRoute();
-            throw new StepFailed(
-              `Removed Pack ${PACK.id} ${from} to upgrade it, but creating ${PACK.version} failed: ${errorMessage(error)}. Nothing was committed or deployed, so the Workers still run ${from}. ${
-                restored
-                  ? 'Run Setup again to create the Pack.'
-                  : `The App's Route ${PACK.routeId} could not be put back in the ${PACK.routeTable} routing table either; discard this group's uncommitted changes in Cribl, then run Setup again.`
-              }`,
-            );
-          }
-          note(
-            `Pack ${PACK.id} upgraded from ${from} to ${PACK.version} (removed and created again${routed ? `, with Route ${PACK.routeId} taken out meanwhile` : ''}); the next steps add its Pipeline and put the Route back.`,
-          );
+          note(`Pack ${PACK.id} ${existing.version ?? ''} already installed; its configuration is refreshed in the next step.`);
           return;
         }
         try {
-          await createEmptyPack(groupId, pack);
+          await createEmptyPack(groupId, {
+            id: PACK.id,
+            version: PACK.version,
+            displayName: PACK.displayName,
+            description: PACK.description,
+            author: PACK.author,
+          });
         } catch (error) {
           if (!alreadyExists(error)) throw error;
           note(`Pack ${PACK.id} already installed; its configuration is refreshed in the next step.`);
