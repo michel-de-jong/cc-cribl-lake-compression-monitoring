@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.6
+
+- Fix: the Pack upgrade from 1.2.5 failed, because Cribl does not remove a Pack that a Route references ("Cannot uninstall Pack since it is being referenced by the route"). Setup now takes the App's Route out first, the same order Uninstall uses, removes and creates the Pack, and the next steps put the Route back. It all stays uncommitted until the single commit and deploy at the end of the run.
+- If the removal or the new Pack fails, Setup puts the Route back right away. If even that fails, it stops before committing and says which uncommitted changes to discard.
+
 ## 1.2.5
 
 - Fix: the Pack upgrade from 1.2.4 failed, because Cribl does not overwrite an empty Pack (`force` only applies when installing from a source). Setup now removes the App's Pack and creates it again at the new version, then adds the Pipeline and route, all before the single commit and deploy, so Workers keep the old Pack until the new one is complete.

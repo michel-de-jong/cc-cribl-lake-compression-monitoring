@@ -27,12 +27,16 @@ type Fake = {
   packs: { id: string; version?: string }[];
   refusePackDelete?: boolean;
   refusePackCreate?: boolean;
+  refuseRouteToMissingPack?: boolean;
+  /** Routes as last committed: like git, the routes file is pending only while its content differs. */
+  committedRoutes: string;
   pending: string[];
   commits: { group: string; files: string[] }[];
   deployed?: string;
 };
 
 const COMMIT = 'a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2';
+const ROUTES_FILE = 'groups/wg1/local/cribl/routes.yml';
 const realFetch = globalThis.fetch;
 let fake: Fake;
 
@@ -67,8 +71,12 @@ function simulate(request: string | URL | Request, init?: RequestInit): Response
     case 'GET /m/wg1/routes/default':
       return list([{ id: 'default', routes: fake.routes }]);
     case 'PATCH /m/wg1/routes/default':
+      if (fake.refuseRouteToMissingPack && body.routes.some((route: { id: string }) => route.id === PACK.routeId) && fake.packs.length === 0) {
+        return reply({ message: `Pipeline pack:${PACK.id} not found` }, 400);
+      }
       fake.routes = body.routes;
-      touch('groups/wg1/local/cribl/routes.yml');
+      if (JSON.stringify(fake.routes) !== fake.committedRoutes) touch(ROUTES_FILE);
+      else fake.pending = fake.pending.filter((file) => file !== ROUTES_FILE);
       return list([body]);
     case 'GET /m/wg1/packs':
       return list(fake.packs);
@@ -81,6 +89,9 @@ function simulate(request: string | URL | Request, init?: RequestInit): Response
       touch(packDir);
       return list([body]);
     case `DELETE /m/wg1/packs/${PACK.id}`:
+      if (fake.routes.some((route) => route.id === PACK.routeId)) {
+        return reply({ message: `failed to uninstall: Cannot uninstall Pack since it is being referenced by the route "${PACK.routeId}".` }, 500);
+      }
       if (fake.refusePackDelete) return reply({ message: 'Pack is in use' }, 500);
       fake.packs = [];
       touch(packDir);
@@ -96,6 +107,7 @@ function simulate(request: string | URL | Request, init?: RequestInit): Response
     case 'POST /version/commit':
       fake.commits.push({ group: body.group, files: body.files });
       fake.pending = fake.pending.filter((file) => !body.files.includes(file));
+      if (body.files.includes(ROUTES_FILE)) fake.committedRoutes = JSON.stringify(fake.routes);
       return list([{ commit: COMMIT, branch: 'main' }]);
     case 'PATCH /master/groups/wg1/deploy':
       fake.deployed = body.version.slice(0, 7);
@@ -112,6 +124,7 @@ beforeEach(() => {
     inputs: [{ id: 'CriblMetrics', type: 'criblmetrics' }],
     outputs: [{ id: 'lake_web', type: 'cribl_lake' }],
     routes: [{ id: 'catch_all', final: true }],
+    committedRoutes: JSON.stringify([{ id: 'catch_all', final: true }]),
     packs: [],
     pending: ['groups/wg1/local/cribl/pipelines/other/conf.yml'],
     commits: [],
@@ -128,6 +141,14 @@ const lastRun = () => {
   return { report: (next: GroupRun) => (run = next), get: () => run };
 };
 
+/** A group where an earlier App version installed the Pack at `version`, with its Destination and Route in place. */
+async function installedAt(version: string) {
+  assert.equal(await installInGroup('wg1', () => {}), true);
+  fake.packs = [{ id: PACK.id, version }];
+  fake.commits = [];
+  fake.deployed = undefined;
+}
+
 describe('installInGroup and uninstallFromGroup', () => {
   it('installs the Pack, Destination, and a non-final first Route, then commits only those changes and deploys', async () => {
     const run = lastRun();
@@ -141,17 +162,19 @@ describe('installInGroup and uninstallFromGroup', () => {
     assert.equal(fake.deployed, COMMIT.slice(0, 7));
   });
 
-  it('upgrades an installed Pack with another version by removing and creating it, all in one commit', async () => {
-    fake.packs = [{ id: PACK.id, version: '1.0.0' }];
+  it('upgrades an installed Pack by taking the Route out, removing and creating the Pack, and putting the Route back, in one commit', async () => {
+    await installedAt('1.0.0');
     const run = lastRun();
     assert.equal(await installInGroup('wg1', run.report), true, JSON.stringify(run.get()?.steps));
     assert.deepEqual(fake.packs, [{ id: PACK.id, version: PACK.version }]);
+    assert.deepEqual(fake.routes.map((route) => route.id), [PACK.routeId, 'catch_all']);
     assert.equal(
       run.get()?.steps[1].detail,
-      `Pack ${PACK.id} upgraded from 1.0.0 to ${PACK.version} (removed and created again); the next step adds its Pipeline and route.`,
+      `Pack ${PACK.id} upgraded from 1.0.0 to ${PACK.version} (removed and created again, with Route ${PACK.routeId} taken out meanwhile); the next steps add its Pipeline and put the Route back.`,
     );
     assert.equal(fake.commits.length, 1);
     assert.ok(fake.commits[0].files.includes(`groups/wg1/default/${PACK.id}/`));
+    assert.equal(fake.deployed, COMMIT.slice(0, 7));
   });
 
   it('leaves a Pack with the current version, or a version it cannot read, in place', async () => {
@@ -164,21 +187,24 @@ describe('installInGroup and uninstallFromGroup', () => {
     }
   });
 
-  it('keeps the installed Pack and still refreshes it when Cribl refuses to remove it', async () => {
-    fake.packs = [{ id: PACK.id, version: '1.0.0' }];
+  it('keeps the installed Pack and Route and still refreshes them when Cribl refuses to remove the Pack', async () => {
+    await installedAt('1.0.0');
     fake.refusePackDelete = true;
     const run = lastRun();
     assert.equal(await installInGroup('wg1', run.report), true, JSON.stringify(run.get()?.steps));
     assert.deepEqual(fake.packs, [{ id: PACK.id, version: '1.0.0' }]);
+    assert.deepEqual(fake.routes.map((route) => route.id), [PACK.routeId, 'catch_all']);
     assert.match(run.get()?.steps[1].detail ?? '', /1\.0\.0 could not be upgraded to .*Pack is in use.*; its configuration is refreshed/);
   });
 
-  it('stops before committing anything when the new Pack cannot be created after the removal', async () => {
-    fake.packs = [{ id: PACK.id, version: '1.0.0' }];
+  it('puts the Route back and stops before committing when the new Pack cannot be created, and the next run recovers', async () => {
+    await installedAt('1.0.0');
+    const routesBefore = structuredClone(fake.routes);
     fake.refusePackCreate = true;
     const run = lastRun();
     assert.equal(await installInGroup('wg1', run.report), false);
-    assert.match(run.get()?.steps[1].detail ?? '', /Nothing was committed or deployed, so the Workers still run 1\.0\.0\. Run Setup again/);
+    assert.match(run.get()?.steps[1].detail ?? '', /Nothing was committed or deployed, so the Workers still run 1\.0\.0\. Run Setup again to create the Pack\.$/);
+    assert.deepEqual(fake.routes, routesBefore);
     assert.deepEqual(fake.commits, []);
     assert.equal(fake.deployed, undefined);
 
@@ -187,6 +213,18 @@ describe('installInGroup and uninstallFromGroup', () => {
     assert.equal(await installInGroup('wg1', retry.report), true, JSON.stringify(retry.get()?.steps));
     assert.equal(retry.get()?.steps[1].detail, `Created Pack ${PACK.id} ${PACK.version}.`);
     assert.deepEqual(fake.packs, [{ id: PACK.id, version: PACK.version }]);
+    assert.deepEqual(fake.routes.map((route) => route.id), [PACK.routeId, 'catch_all']);
+  });
+
+  it('says what to discard when neither the new Pack nor the Route can be put back', async () => {
+    await installedAt('1.0.0');
+    fake.refusePackCreate = true;
+    fake.refuseRouteToMissingPack = true;
+    const run = lastRun();
+    assert.equal(await installInGroup('wg1', run.report), false);
+    assert.match(run.get()?.steps[1].detail ?? '', /could not be put back .* discard this group's uncommitted changes in Cribl, then run Setup again\.$/);
+    assert.deepEqual(fake.commits, []);
+    assert.equal(fake.deployed, undefined);
   });
 
   it('stops before writing when routes.yml already has uncommitted changes', async () => {
