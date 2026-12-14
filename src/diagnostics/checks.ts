@@ -6,6 +6,7 @@ import { getSystemInfo, queryLeaderMetrics } from '../api/system.ts';
 import type { LakeDataset } from '../api/types.ts';
 import {
   AGE_PROBE_CONCURRENCY,
+  LAKE_OUTPUT_PREFIX,
   METRICS_DATASET_ID,
   METRICS_RETENTION_DAYS,
   MIN_CRIBL_VERSION,
@@ -31,7 +32,7 @@ import {
 import { formatBytes, formatPercent } from '../domain/format.ts';
 import { buildOutputIndex, normalizeOutputId, type OutputRef } from '../domain/mapping.ts';
 import { buildHistoryEventsQuery } from '../domain/query.ts';
-import { internalSourceState } from '../pack/definition.ts';
+import { internalSourceState, routeFilter } from '../pack/definition.ts';
 
 export type CheckStatus = 'pass' | 'warn' | 'fail' | 'info';
 
@@ -72,6 +73,7 @@ export function createContext(): CheckContext {
 
 const outputMetric = SOURCE_METRIC_SUFFIX;
 const metricsFilter = `dataset="${METRICS_DATASET_ID}" metric_name="${PACK.metricName}"`;
+const lakeOutputsOnly = `| where output startswith "${LAKE_OUTPUT_PREFIX}"`;
 
 const versionCheck: Check = {
   id: 'version',
@@ -194,6 +196,7 @@ const packHealthCheck: Check = {
           source.state !== 'ok' && `Cribl Internal metrics Source: ${source.state}`,
           !route && 'Route missing',
           route?.disabled === true && 'Route disabled',
+          route && route.filter !== routeFilter() && 'Route filter differs from this App version; run Setup again',
           routeIndex > 0 && table.routes.slice(0, routeIndex).some((earlier) => earlier.final !== false && earlier.disabled !== true) && 'a final Route above the App’s Route may take the metrics first',
           !hasOutput && 'Destination missing',
         ].filter((problem): problem is string => typeof problem === 'string');
@@ -225,7 +228,7 @@ const leaderMetricsCheck: Check = {
     ]);
     const outputs = bytesByOutput(rows, 'bytes');
     const lakeIds = new Set(groups.flatMap((group) => (group.lakeOutputs ?? []).map((output) => output.id)));
-    const matched = outputs.filter((row) => lakeIds.has(normalizeOutputId(row.output)));
+    const matched = outputs.filter((row) => row.output.startsWith(LAKE_OUTPUT_PREFIX) && lakeIds.has(normalizeOutputId(row.output)));
     const details = [
       `${outputs.length} outputs reported bytes in the last hour.`,
       `Sample output names: ${outputs.slice(0, 8).map((row) => row.output).join(', ') || 'none'}.`,
@@ -305,12 +308,13 @@ const metricsDatasetCheck: Check = {
 const crossCheckCheck: Check = {
   id: 'crossCheck',
   title: 'Pack bytes vs. Leader metrics',
-  description: 'For the same hour, the bytes the Pack recorded per output should match what the Leader reports. Differences under 5% are normal.',
+  description:
+    'For the same hour, the bytes the Pack recorded per Cribl Lake Destination should match what the Leader reports. Differences under 5% are normal.',
   run: async () => {
     const window = alignedWindow(Date.now(), 60, 15);
     const [packSearch, leaderRows] = await Promise.all([
       runSearch<Record<string, unknown>>({
-        query: `${metricsFilter}\n| summarize bytes=sum(bytes) by output`,
+        query: `${metricsFilter}\n${lakeOutputsOnly}\n| summarize bytes=sum(bytes) by output`,
         earliest: window.startMs / 1000,
         latest: window.endMs / 1000,
       }),
@@ -405,7 +409,7 @@ export async function runFileSizeCheck(context: CheckContext): Promise<CheckResu
 
   const index = buildOutputIndex(groups.map((group) => ({ groupId: group.id, outputs: group.lakeOutputs ?? [] })));
   const sent = await runSearch<Record<string, unknown>>({
-    query: `${metricsFilter}\n| where output startswith "cribl_lake:"\n| summarize bytes=sum(bytes) by output, worker_group`,
+    query: `${metricsFilter}\n${lakeOutputsOnly}\n| summarize bytes=sum(bytes) by output, worker_group`,
     earliest: '-24h',
     latest: 'now',
   }).then(

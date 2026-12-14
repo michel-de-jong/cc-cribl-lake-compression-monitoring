@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.2.3
+
+- The Pack's Route now copies `total.out_bytes` of Cribl Lake Destinations only. Other Destination types count bytes differently and never entered the ratio, but their rows were stored in `cc_lake_compression_metrics`. Run Setup again in each Worker Group to apply it; Diagnostics flags a Route from an earlier version.
+- Diagnostics: **Pack bytes vs. Leader metrics** compares Cribl Lake Destinations only, and **Output names in Stream metrics** matches only `cribl_lake:` output names, the same ones the Searches use.
+- The README and the Documentation page explain how Destinations count bytes and why only Cribl Lake Destinations are used.
+
 ## 1.2.2
 
 - Fix: setting up the scheduled refresh failed with HTTP 400 because the saved search names contained a colon, which Cribl Search rejects. Names now use only letters, digits, spaces, and hyphens.

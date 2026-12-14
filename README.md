@@ -120,6 +120,7 @@ Other constants live in `src/config.ts`:
 ### Caveats
 * Lake reports only the total stored size, so a ratio is **Estimated** until every held day was measured. The estimate assumes a steady daily volume, so it can be off when volume swings. Datasets with retention over 90 days always stay Estimated.
 * "Uncompressed" means the bytes the Stream Destination counted before compression. It can differ from the size at the original source.
+* Each Destination type counts `total.out_bytes` its own way ([How Destinations Count Bytes Sent](https://docs.cribl.io/stream/destinations/#how-destinations-count-bytes-sent)). Cribl Lake is in the object-storage group, which counts the content before compression, so the App uses only Cribl Lake Destinations. Other types (HTTP, TCP, Splunk, message queues, Cribl HTTP or TCP hops between Worker Groups) are not counted, so data that passes through them on its way to a Lake Destination is not counted twice. An Output Router counts nothing itself; the Lake Destination it forwards to does. Retries and failed deliveries are not counted.
 * Data that reaches a Dataset by any path other than a Stream Cribl Lake Destination is not counted. The App only detects this when no Destination maps to the Dataset (status **No Stream feed**).
 * Destinations that choose the Dataset per event cannot be attributed; their bytes are listed under **Bytes not attributed to a Dataset**.
 * The stored size is a daily snapshot, so expect up to about a day of skew.
@@ -171,7 +172,7 @@ None.
 
 * The App stores nothing in the browser. Its app-scoped KV store, which needs no policy, holds each Dataset's oldest-event time (`dataset-age/<Dataset>`), the last Overview (`overview/snapshot`, trimmed to stay under the store's value limit), the storage rate (`settings`), and the last Diagnostics file counts (`file-sizes/latest`).
 * The scheduled refresh, when set up, creates up to three saved searches in Cribl Search: `cc_lake_compression_history` (Stream's `cribl_metrics`), `cc_lake_compression_pack` (the metrics Dataset, when the Pack is installed), and `cc_lake_compression_files` (files per Dataset, daily unless given its own cron). They run as the user who saved them, are shared so every App user can read their results, and keep their last 2 results.
-* Setup creates the Lake Dataset `cc_lake_compression_metrics` (90 days, JSON). In each selected Worker Group it installs the Pack `cribl-lake-compression-metrics` (the rollup Pipeline), the Cribl Lake Destination `lake_compression_metrics_writer`, and the Route `lake_compression_out_bytes` at the top of the `default` routing table. The Route copies `total.out_bytes` from the built-in Cribl Internal metrics Source (a singleton Stream creates in every group; Setup never changes it) and is not final, so other Routes still get every event. Setup commits only the Pack and the files it changed, and skips a group whose `routes.yml` or `outputs.yml` already has uncommitted changes. The Pack writes one event per Cribl Lake Destination, Worker Group, and 5-minute window with these fields: `_time`, `bytes`, `output`, `worker_group`, `metric_name`, `schema_version`. Diagnostics shows the measured volume.
+* Setup creates the Lake Dataset `cc_lake_compression_metrics` (90 days, JSON). In each selected Worker Group it installs the Pack `cribl-lake-compression-metrics` (the rollup Pipeline), the Cribl Lake Destination `lake_compression_metrics_writer`, and the Route `lake_compression_out_bytes` at the top of the `default` routing table. The Route copies `total.out_bytes` of Cribl Lake Destinations from the built-in Cribl Internal metrics Source (a singleton Stream creates in every group; Setup never changes it) and is not final, so other Routes still get every event. Setup commits only the Pack and the files it changed, and skips a group whose `routes.yml` or `outputs.yml` already has uncommitted changes. The Pack writes one event per Cribl Lake Destination, Worker Group, and 5-minute window with these fields: `_time`, `bytes`, `output`, `worker_group`, `metric_name`, `schema_version`. Diagnostics shows the measured volume.
 * Setup commits only the Pack's files and the group files it changed during the run; other pending changes stay uncommitted. It never deploys changes it did not commit.
 * Uninstall removes the Pack from a group, commits that removal, and deploys it. The metrics Dataset and its data are kept until retention ends; delete the Dataset in Cribl Lake if you no longer need it.
 
@@ -279,7 +280,7 @@ No license has been chosen yet.
 |---|---|
 | App Name | Cribl Lake Compression Monitoring |
 | App ID | cc-cribl-lake-compression-monitoring |
-| Version | 1.2.2 |
+| Version | 1.2.3 |
 | Author | Internal Team |
 | Support Model | internal-only |
 | Support Label | Internal Only |

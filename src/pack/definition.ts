@@ -1,5 +1,5 @@
 import type { RouteConf, RouteTable, StreamInput } from '../api/types.ts';
-import { INTERNAL_SOURCE_TYPES, METRICS_DATASET_ID, PACK, SOURCE_METRIC_SUFFIX } from '../config.ts';
+import { INTERNAL_SOURCE_TYPES, LAKE_OUTPUT_PREFIX, METRICS_DATASET_ID, PACK, SOURCE_METRIC_SUFFIX } from '../config.ts';
 
 /** Pipeline with PipelineFunctionAggregation and PipelineFunctionEval */
 export type PackPipeline = {
@@ -68,9 +68,8 @@ export const METRICS_EVENT_FIELDS = ['_time', 'bytes', 'output', 'worker_group',
 const jsString = (value: string) => JSON.stringify(value);
 
 /**
- * Keeps total.out_bytes (any metric-name prefix) from the built-in Cribl Internal Source for every Destination
- * except the App's own writer, so it never measures itself. Lake Destinations are picked out later, at query
- * time, by mapping each output to its Lake Dataset.
+ * Keeps total.out_bytes (any metric-name prefix) from the built-in Cribl Internal Source for Cribl Lake Destinations,
+ * except the App's own writer, so it never measures itself. The Search maps each output to its Lake Dataset.
  */
 export function routeFilter(): string {
   const internal = INTERNAL_SOURCE_TYPES.map((type) => `__inputId.startsWith(${jsString(`${type}:`)})`).join(' || ');
@@ -80,6 +79,7 @@ export function routeFilter(): string {
     `typeof _metric === 'string'`,
     `_metric.endsWith(${jsString(SOURCE_METRIC_SUFFIX)})`,
     `typeof output === 'string'`,
+    `output.startsWith(${jsString(LAKE_OUTPUT_PREFIX)})`,
     `!output.includes(${jsString(PACK.outputId)})`,
   ].join(' && ');
 }
@@ -89,7 +89,7 @@ export function buildPackComponents(groupId: string): PackComponents {
     pipeline: {
       id: PACK.pipelineId,
       conf: {
-        description: `Rolls up total.out_bytes per Destination every ${PACK.rollupWindow}.`,
+        description: `Rolls up total.out_bytes per Cribl Lake Destination every ${PACK.rollupWindow}.`,
         functions: [
           {
             id: 'aggregation',
@@ -152,7 +152,8 @@ export function buildPackComponents(groupId: string): PackComponents {
       final: false,
       disabled: false,
       clones: [],
-      description: 'Cribl Lake Compression Monitoring: copies total.out_bytes from the Cribl Internal Source. Not final, so other Routes still see every event.',
+      description:
+        'Cribl Lake Compression Monitoring: copies total.out_bytes of Cribl Lake Destinations from the Cribl Internal Source. Not final, so other Routes still see every event.',
     },
   };
 }

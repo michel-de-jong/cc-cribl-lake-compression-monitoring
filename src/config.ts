@@ -22,6 +22,11 @@ export const INTERNAL_DATASET_PREFIX = 'cribl_';
 export const MIN_CRIBL_VERSION = '4.20.3';
 
 export const SOURCE_METRIC_SUFFIX = 'total.out_bytes';
+/**
+ * `output` value of Cribl Lake Destinations in Stream metrics. Each Destination type counts total.out_bytes its own way; only
+ * Cribl Lake's count (the content before compression) is comparable with what Lake stores, so the Pack and every Search keep only these.
+ */
+export const LAKE_OUTPUT_PREFIX = 'cribl_lake:';
 
 /**
  * The Pack holds only the rollup Pipeline. Events reach it from the Worker Group's built-in Cribl Internal
@@ -33,7 +38,7 @@ export const PACK = {
   version: '1.1.0',
   displayName: 'Cribl Lake Compression Metrics',
   description:
-    'Rolls up total.out_bytes per Destination for the Cribl Lake Compression Monitoring App, which writes them to a Lake Dataset.',
+    'Rolls up total.out_bytes per Cribl Lake Destination for the Cribl Lake Compression Monitoring App, which writes them to a Lake Dataset.',
   author: 'Cribl Lake Compression Monitoring App',
   pipelineId: 'lake_compression_rollup',
   packRouteId: 'lake_compression_rollup',

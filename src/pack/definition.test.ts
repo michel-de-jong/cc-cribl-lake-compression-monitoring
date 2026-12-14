@@ -30,10 +30,16 @@ describe('routeFilter', () => {
   const filter = routeFilter();
   const internal = { __inputId: 'criblmetrics:CriblMetrics' };
 
-  it('keeps total.out_bytes from the Cribl Internal Source, with or without the cribl.logstream. prefix', () => {
+  it('keeps total.out_bytes of Cribl Lake Destinations from the Cribl Internal Source, with or without the cribl.logstream. prefix', () => {
     assert.equal(matches(filter, { ...internal, _metric: 'cribl.logstream.total.out_bytes', output: 'cribl_lake:web' }), true);
-    assert.equal(matches(filter, { ...internal, _metric: 'total.out_bytes', output: 'web' }), true);
-    assert.equal(matches(filter, { __inputId: 'cribl:CriblLogs', _metric: 'total.out_bytes', output: 'web' }), true);
+    assert.equal(matches(filter, { ...internal, _metric: 'total.out_bytes', output: 'cribl_lake:web' }), true);
+    assert.equal(matches(filter, { __inputId: 'cribl:CriblLogs', _metric: 'total.out_bytes', output: 'cribl_lake:web' }), true);
+  });
+
+  it('drops other Destination types, which count bytes differently, and bare output IDs', () => {
+    for (const output of ['s3:archive', 'splunk_lb:splunk', 'router:fanout', 'cribl_http:to_cloud', 'web']) {
+      assert.equal(matches(filter, { ...internal, _metric: 'cribl.logstream.total.out_bytes', output }), false, output);
+    }
   });
 
   it('drops other Sources, other metrics, events without an output, and the App’s own writer', () => {

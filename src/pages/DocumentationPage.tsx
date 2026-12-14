@@ -19,6 +19,10 @@ export function DocumentationPage() {
             in <code>{HISTORY_DATASET_ID}</code> (about 30 days) and from <code>{METRICS_DATASET_ID}</code> (up to {METRICS_WINDOW_DAYS}{' '}
             days), which Setup fills with a Route, a Pack, and a Destination in each Worker Group.
           </p>
+          <p>
+            Each Destination type counts the bytes it sends its own way. Only Cribl Lake Destinations are used: they count the content
+            before compression, which is the uncompressed size the ratio needs. Retries and failed deliveries are not counted.
+          </p>
 
           <h2>Estimated ratios</h2>
           <p>

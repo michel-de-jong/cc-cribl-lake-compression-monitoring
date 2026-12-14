@@ -7,7 +7,7 @@ The App was built offline against the OpenAPI spec bundled with the scaffold (`i
 | Item | How it is verified | Design choice that removed the build-time dependency |
 |---|---|---|
 | VERIFY-1 lakeId, Dataset fields, stored size | Diagnostics: **Lake Dataset sizes** | Lake `default` is assumed (no list endpoint). Datasets without `metrics` show **No stored size**. |
-| VERIFY-2 `output` dimension format | Diagnostics: **Output names in Stream metrics** | Matching accepts a bare ID and `type:id`. Unmatched bytes are listed, never dropped. |
+| VERIFY-2 `output` dimension format | Diagnostics: **Output names in Stream metrics** | The Pack and the Searches keep outputs named `cribl_lake:<id>`, the only Destination type whose byte count (content before compression) compares with stored size. Unmatched Lake bytes are listed, never dropped. |
 | VERIFY-3 Parquet byte count | Diagnostics: **Stream count vs. stored event text** (explicit, confirmed, 0.1% sample) | Wording of "uncompressed" in the UI, README, and CSV. |
 | VERIFY-4 forwarded field names, volume | Diagnostics: **Metrics Dataset volume** | The Pack writes its own schema (`_time, bytes, output, worker_group, metric_name, schema_version`); the day is derived in Search. |
 | VERIFY-5 Search job API | Overview load (fails into **Metrics unavailable**) and every Search-based check | NDJSON parser tested on the spec's example. |
