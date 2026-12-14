@@ -62,7 +62,7 @@ function simulate(request: string | URL | Request, init?: RequestInit): Response
       return list([{ id: 'default', routes: fake.routes }]);
     case 'PATCH /m/wg1/routes/default':
       fake.routes = body.routes;
-      touch('groups/wg1/local/cribl/routes.yml');
+      touch('groups/wg1/local/cribl/pipelines/route.yml');
       return list([body]);
     case 'GET /m/wg1/packs':
       return list(fake.packs);
@@ -124,7 +124,7 @@ describe('installInGroup and uninstallFromGroup', () => {
     assert.deepEqual(fake.routes.map((route) => route.id), [PACK.routeId, 'catch_all']);
     assert.ok(fake.outputs.some((output) => output.id === PACK.outputId));
     assert.deepEqual(fake.commits, [
-      { group: 'wg1', files: [`groups/wg1/default/${PACK.id}/`, 'groups/wg1/local/cribl/outputs.yml', 'groups/wg1/local/cribl/routes.yml'] },
+      { group: 'wg1', files: [`groups/wg1/default/${PACK.id}/`, 'groups/wg1/local/cribl/outputs.yml', 'groups/wg1/local/cribl/pipelines/route.yml'] },
     ]);
     assert.deepEqual(fake.pending, ['groups/wg1/local/cribl/pipelines/other/conf.yml']);
     assert.equal(fake.deployed, COMMIT.slice(0, 7));
@@ -138,12 +138,13 @@ describe('installInGroup and uninstallFromGroup', () => {
     assert.equal(run.get()?.steps[1].detail, `Pack ${PACK.id} 1.0.0 already installed; its configuration is refreshed in the next step.`);
   });
 
-  it('stops before writing when routes.yml already has uncommitted changes', async () => {
-    fake.pending.push('groups/wg1/local/cribl/routes.yml');
+  it('stops before writing when the routing table already has uncommitted changes', async () => {
+    fake.pending.push('groups/wg1/local/cribl/pipelines/route.yml');
     const run = lastRun();
     assert.equal(await installInGroup('wg1', run.report), false);
-    assert.match(run.get()?.steps[0].detail ?? '', /Uncommitted changes in groups\/wg1\/local\/cribl\/routes\.yml/);
+    assert.match(run.get()?.steps[0].detail ?? '', /Uncommitted changes in groups\/wg1\/local\/cribl\/pipelines\/route\.yml/);
     assert.deepEqual(fake.packs, []);
+    assert.deepEqual(fake.routes.map((route) => route.id), ['catch_all']);
   });
 
   it('stops when the Cribl Internal metrics Source is disabled, without enabling it', async () => {

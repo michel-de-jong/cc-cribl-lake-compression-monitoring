@@ -197,9 +197,12 @@ function inGroup(path: string, groupId: string): boolean {
   return at === -1 || segments[at + 1] === groupId;
 }
 
+/** The group's routing table and Destinations, which Setup and Uninstall edit. Packs keep their own copies elsewhere. */
+const GROUP_EDITED_FILE = /(^|\/)cribl\/(pipelines\/route|outputs)\.yml$/;
+
 /** Group-level files Setup edits (Routes, Destinations) that already have uncommitted changes. */
 export function dirtyGroupFiles(pending: string[], groupId: string, packId: string = PACK.id): string[] {
-  return pending.filter((path) => inGroup(path, groupId) && !inPack(path, packId) && /(^|\/)(routes|outputs)\.yml$/.test(path));
+  return pending.filter((path) => inGroup(path, groupId) && !inPack(path, packId) && GROUP_EDITED_FILE.test(path));
 }
 
 /** Files to commit: everything in the Pack, plus what changed in the group since the baseline taken before Setup's first write. */

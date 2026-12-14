@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.8
+
+- Fix: Setup and Uninstall skip a group whose routing table has uncommitted changes, as documented. The check looked for `routes.yml`, but Cribl keeps the routing table in `local/cribl/pipelines/route.yml`, so it never triggered and Setup's own Route change could stay uncommitted. The check now matches exactly the group's `local/cribl/pipelines/route.yml` and `local/cribl/outputs.yml`, so pending changes in another Pack's own files no longer block Setup.
+
 ## 1.2.7
 
 - Setup no longer tries to change the installed Pack's version. It refreshes the Pack's configuration in place, as in 1.2.3, and never removes or reinstalls the Pack. The upgrade attempts from 1.2.4 to 1.2.6, the version check in Diagnostics, and the Pack version test are removed. The Pack version for new installs is back to 1.1.0.

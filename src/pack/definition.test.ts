@@ -79,27 +79,36 @@ describe('commit scoping', () => {
 
   it('reads every changed path from a /version/status result', () => {
     assert.deepEqual(pendingFiles(versionStatus.items[0]), ['groups/default/local/cribl/pipelines/http_input/conf.yml']);
-    assert.deepEqual(pendingFiles({ not_added: [`${pack}/`], files: [{ path: 'groups/wg1/local/cribl/routes.yml' }] }), [
+    assert.deepEqual(pendingFiles({ not_added: [`${pack}/`], files: [{ path: 'groups/wg1/local/cribl/pipelines/route.yml' }] }), [
       `${pack}/`,
-      'groups/wg1/local/cribl/routes.yml',
+      'groups/wg1/local/cribl/pipelines/route.yml',
     ]);
   });
 
-  it('flags pending routes.yml and outputs.yml in the group only', () => {
-    const pending = ['groups/wg1/local/cribl/routes.yml', 'groups/wg2/local/cribl/outputs.yml', `${pack}/default/pipelines/route.yml`, 'groups/wg1/local/cribl/inputs.yml'];
-    assert.deepEqual(dirtyGroupFiles(pending, 'wg1'), ['groups/wg1/local/cribl/routes.yml']);
+  it('flags the pending routing table and outputs.yml of the group only', () => {
+    const pending = [
+      'groups/wg1/local/cribl/pipelines/route.yml',
+      'groups/wg1/local/cribl/outputs.yml',
+      'groups/wg2/local/cribl/outputs.yml',
+      `${pack}/default/pipelines/route.yml`,
+      'groups/wg1/default/other-pack/pipelines/route.yml',
+      'groups/wg1/local/other-pack/outputs.yml',
+      'groups/wg1/local/cribl/pipelines/http_input/conf.yml',
+      'groups/wg1/local/cribl/inputs.yml',
+    ];
+    assert.deepEqual(dirtyGroupFiles(pending, 'wg1'), ['groups/wg1/local/cribl/pipelines/route.yml', 'groups/wg1/local/cribl/outputs.yml']);
   });
 
   it('commits the Pack and what changed since the baseline, in this group only', () => {
     const baseline = new Set(['groups/wg1/local/cribl/inputs.yml', `${pack}/package.json`, `groups/wg1/default/${PACK.id}-other/package.json`]);
     const pending = [
       'groups/wg1/local/cribl/inputs.yml',
-      'groups/wg1/local/cribl/routes.yml',
+      'groups/wg1/local/cribl/pipelines/route.yml',
       `${pack}/package.json`,
-      'groups/wg2/local/cribl/routes.yml',
+      'groups/wg2/local/cribl/pipelines/route.yml',
       `groups/wg1/default/${PACK.id}-other/package.json`,
     ];
-    assert.deepEqual(scopedCommitFiles(pending, baseline, 'wg1'), ['groups/wg1/local/cribl/routes.yml', `${pack}/package.json`]);
+    assert.deepEqual(scopedCommitFiles(pending, baseline, 'wg1'), ['groups/wg1/local/cribl/pipelines/route.yml', `${pack}/package.json`]);
   });
 });
 

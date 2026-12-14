@@ -218,8 +218,8 @@ export function SetupTab() {
               {`Add the Route ${PACK.routeId} at the top of the ${PACK.routeTable} routing table. It copies total.out_bytes of Cribl Lake Destinations from the built-in Cribl Internal metrics Source through the Pack. It is not final, so your other Routes still receive every event. The Source itself is not changed.`}
             </li>
             <li>
-              Commit only the Pack and these changes. Other pending changes stay uncommitted; a group whose routes.yml or outputs.yml
-              already has uncommitted changes is skipped.
+              Commit only the Pack and these changes. Other pending changes stay uncommitted; a group whose routing table
+              (pipelines/route.yml) or outputs.yml already has uncommitted changes is skipped.
             </li>
             <li>Deploy that commit to every Worker in the group and wait until the Workers run it.</li>
           </ol>

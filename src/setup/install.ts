@@ -110,8 +110,8 @@ async function waitForDeploy(groupId: string, version: string): Promise<string> 
 }
 
 /**
- * Records what is pending before Setup's first write, and refuses to touch a group whose routes.yml or
- * outputs.yml already has uncommitted edits: committing those files would deploy someone else's work.
+ * Records what is pending before Setup's first write, and refuses to touch a group whose routing table
+ * (pipelines/route.yml) or outputs.yml already has uncommitted edits: committing those files would deploy someone else's work.
  */
 async function takeBaseline(groupId: string): Promise<Set<string>> {
   const pending = pendingFiles(await getVersionStatus(groupId));
@@ -294,7 +294,7 @@ export async function uninstallFromGroup(groupId: string, report: Reporter): Pro
     [
       async ({ note }) => {
         baseline = await takeBaseline(groupId);
-        note('No uncommitted changes in routes.yml or outputs.yml.');
+        note('No uncommitted changes in the routing table or outputs.yml.');
       },
       async ({ skip, note }) => {
         const table = await getRouteTable(groupId, PACK.routeTable);
