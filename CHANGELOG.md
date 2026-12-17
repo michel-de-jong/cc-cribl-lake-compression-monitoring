@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.11
+
+- Fixed: saving the schedule after 1.2.10 moved the saved searches into the Search Pack failed with HTTP 404 ("Entity with "scheduledSearch_…" ID does not exist"). Cribl moves a saved search into a Pack without the scheduler job that runs it, so the moved saved searches could not be updated and would not run.
+- The App no longer moves saved searches into the Pack. It creates each one in the Pack, updates it once to check that Cribl gave it a scheduler job, and deletes the old ones outside the Pack only after that.
+- **Save the schedule in Settings → Preferences** to repair saved searches that 1.2.10 moved: each is moved back out of the Pack to its scheduler job, created again in the Pack, and then deleted outside it.
+- If Cribl creates a saved search in the Pack without a scheduler job, the save says so instead of reporting success; for saved searches not yet in the Pack, they stay outside it.
+- If Cribl refuses to delete an old saved search outside the Pack, the save still succeeds and names it.
+- **Remove schedule** also removes saved searches that 1.2.10 moved.
+- Policies: moving the App's saved searches out of its Search Pack replaces moving them in.
+
 ## 1.2.10
 
 - The scheduled saved searches live in the App's own Cribl Search Pack, `cc-lake-compression-searches`, instead of among everyone's saved searches. **Save the schedule in Settings → Preferences** to move them: the App creates the Pack and moves its saved searches into it with the same IDs (`PUT /search/saved/{id}/move`), behind a confirmation. If Cribl refuses to create the Pack or to move the first saved search (Packs are a Preview feature in Cribl Search), the saved searches stay outside it and the App says why.

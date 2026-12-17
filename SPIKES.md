@@ -28,12 +28,13 @@ Result: items 1 and 3 failed in 1.2.8 and are fixed in 1.2.9; items 2 and 3 matc
 
 ## VERIFY-11: Saved searches in a Search Pack (1.2.10)
 
-Search Packs are a Preview feature, and the OpenAPI spec documents saved searches with a `schedule` under `/m/default_search/p/{pack}/search/saved` without saying how scheduling behaves inside a Pack. Confirm in a live Workspace after saving the schedule in Settings → Preferences:
+Search Packs are a Preview feature, and the OpenAPI spec documents saved searches with a `schedule` under `/m/default_search/p/{pack}/search/saved` without saying how scheduling behaves inside a Pack. Each scheduled saved search has a scheduler job, a `SavedJob` of type `scheduledSearch` with ID `scheduledSearch_<saved search id>` (OpenAPI `SavedJobScheduledSearch`).
 
-1. **Pack creation.** `POST /m/default_search/packs` with an ID and no `source` creates the empty Pack `cc-lake-compression-searches`. If Cribl refuses, the App keeps the saved searches outside a Pack and shows the reason in a warning toast.
-2. **Move.** `PUT /search/saved/{id}/move` with `{ context: { id: 'cc-lake-compression-searches', type: 'pack' } }` moves each saved search from before 1.2.10 into the Pack, keeping its ID and schedule. If the first move fails, the App keeps them outside and says why.
-3. **Scheduled runs inside the Pack.** The saved searches in the Pack run on their cron. Check Cribl Search, Packs, `cc-lake-compression-searches`, and the job list.
-4. **Job matching.** Preferences shows the last run of each saved search in the Pack. The App matches the saved search ID as a whole word in `correlationId` or the job ID, so `<id>`, `<pack>.<id>`, `<pack>:<id>`, and `<id>.<run>` all match. If none of these hold, record the actual `correlationId` and job ID format here.
-5. **Results for every App user.** Another App user's Overview says "Cached results of the scheduled Searches" (as VERIFY-10 item 2, now for Pack runs).
+1. **Pack creation.** Passed: `POST /m/default_search/packs` with an ID and no `source` created the empty Pack `cc-lake-compression-searches`.
+2. **Move into the Pack.** Failed in 1.2.10: `PUT /search/saved/{id}/move` with a Pack context moved each saved search, but the next `PATCH /p/cc-lake-compression-searches/search/saved/{id}` returned HTTP 404 "Entity with "scheduledSearch_{id}" ID does not exist". The move does not carry the scheduler job. Since 1.2.11 the App never moves saved searches into the Pack; it creates them there.
+3. **Repair (1.2.11).** To confirm: saving the schedule moves each saved search that 1.2.10 moved back out (`PUT /p/{pack}/search/saved/{id}/move` with `context: null`), creates it again in the Pack, and deletes the old one outside it. Expected: the old scheduler job is still outside the Pack, so deleting there removes both. If that delete fails, the save names the saved search and still succeeds.
+4. **Scheduler job for a saved search created in the Pack.** To confirm: the save updates each saved search right after creating it, which needs its scheduler job; a second save without changes succeeds too. If Cribl creates it without a job, the save says so.
+5. **Scheduled runs inside the Pack.** To confirm: the saved searches in the Pack run on their cron, and Preferences shows their runs. The App matches the saved search ID as a whole word in `correlationId` or the job ID, so `<id>`, `<pack>.<id>`, `<pack>:<id>`, and `<id>.<run>` all match. If none of these hold, record the actual format here.
+6. **Results for every App user.** To confirm: another App user's Overview says "Cached results of the scheduled Searches" (as VERIFY-10 item 2, now for Pack runs).
 
-Result: not yet run.
+Result: item 1 passed; item 2 failed in 1.2.10 and is replaced in 1.2.11; items 3 to 6 still to confirm.

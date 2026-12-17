@@ -303,6 +303,8 @@ describe('loadScheduledRuns', () => {
 describe('applySchedule and removeSchedule', () => {
   const saved = '/m/default_search/search/saved';
   const inPack = `/m/default_search/p/${SEARCH_PACK.id}/search/saved`;
+  const packs = '/m/default_search/packs';
+  const { historyId: history, packId: pack, filesId: files } = SCHEDULE;
   const state = (overrides: Partial<ScheduleState>): ScheduleState => ({
     saved: new Map(),
     packInstalled: false,
@@ -312,17 +314,22 @@ describe('applySchedule and removeSchedule', () => {
     runsError: undefined,
     ...overrides,
   });
+  const messages: Record<number, string> = { 404: 'Entity with "scheduledSearch_x" ID does not exist.', 500: 'Packs are not available' };
 
-  async function recording<T>(action: () => Promise<T>, fail: (call: string) => boolean = () => false) {
+  /** Answers each call with the next status listed for it, then 200. */
+  async function recording<T>(action: () => Promise<T>, statuses: Record<string, number[]> = {}) {
     const calls: string[] = [];
+    const moveBodies: unknown[] = [];
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const call = `${init?.method ?? 'GET'} ${new URL(String(input), 'http://app.invalid').pathname.replace(/^\/api\/v1/, '')}`;
       calls.push(call);
-      return fail(call) ? Response.json({ message: 'Packs are not available' }, { status: 500 }) : new Response('{}', { status: 200 });
+      if (call.endsWith('/move')) moveBodies.push(JSON.parse(String(init?.body)));
+      const status = statuses[call]?.shift() ?? 200;
+      return status === 200 ? new Response('{}', { status }) : Response.json({ message: messages[status] }, { status });
     }) as typeof fetch;
     try {
-      return { result: await action(), calls };
+      return { result: await action(), calls, moveBodies };
     } finally {
       globalThis.fetch = realFetch;
     }
@@ -330,78 +337,112 @@ describe('applySchedule and removeSchedule', () => {
 
   const plan = { crons: presetCrons('hourly'), includePack: false, filesDatasets: ['a'] };
 
-  it('moves the planned saved searches into a new Search Pack, and deletes the unplanned ones outside it only after that', async () => {
-    const { result, calls } = await recording(() => applySchedule(plan, state({ outsidePack: new Set([SCHEDULE.historyId, SCHEDULE.packId]) })));
-    assert.deepEqual(result, { inPack: true, packProblem: undefined });
+  it('creates the Pack and each saved search in it, and updates each once to check that Cribl can run it', async () => {
+    const { result, calls } = await recording(() => applySchedule(plan, state({})));
+    assert.deepEqual(result, { inPack: true, packProblem: undefined, notDeleted: [] });
+    assert.deepEqual(calls, [`POST ${packs}`, `POST ${inPack}`, `PATCH ${inPack}/${history}`, `POST ${inPack}`, `PATCH ${inPack}/${files}`]);
+  });
+
+  it('never moves saved searches into the Pack: it creates them there and deletes the ones outside once the Pack holds the plan', async () => {
+    const { calls } = await recording(() => applySchedule(plan, state({ outsidePack: new Set([history, pack]) })));
     assert.deepEqual(calls, [
-      'POST /m/default_search/packs',
-      `PUT ${saved}/${SCHEDULE.historyId}/move`,
-      `PATCH ${inPack}/${SCHEDULE.historyId}`,
+      `POST ${packs}`,
       `POST ${inPack}`,
-      `DELETE ${saved}/${SCHEDULE.packId}`,
+      `PATCH ${inPack}/${history}`,
+      `POST ${inPack}`,
+      `PATCH ${inPack}/${files}`,
+      `DELETE ${saved}/${history}`,
+      `DELETE ${saved}/${pack}`,
     ]);
   });
 
-  it('moves into the Search Pack with a Pack context', async () => {
-    let body: unknown;
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
-      if (init?.method === 'PUT') body = JSON.parse(String(init.body));
-      return new Response('{}', { status: 200 });
-    }) as typeof fetch;
-    try {
-      await applySchedule(plan, state({ packInstalled: true, outsidePack: new Set([SCHEDULE.historyId]) }));
-    } finally {
-      globalThis.fetch = realFetch;
-    }
-    assert.deepEqual(body, { context: { id: SEARCH_PACK.id, type: 'pack' } });
-  });
-
-  it('deletes a saved search outside the Pack that the Pack already holds, after updating the one in the Pack', async () => {
-    const { calls } = await recording(() =>
-      applySchedule(plan, state({ packInstalled: true, inPack: new Set([SCHEDULE.historyId]), outsidePack: new Set([SCHEDULE.historyId]) })),
-    );
-    assert.deepEqual(calls, [`PATCH ${inPack}/${SCHEDULE.historyId}`, `POST ${inPack}`, `DELETE ${saved}/${SCHEDULE.historyId}`]);
-  });
-
   it('updates the saved searches in the Pack, creates missing ones, and deletes the ones the plan dropped', async () => {
-    const { calls } = await recording(() => applySchedule(plan, state({ packInstalled: true, inPack: new Set([SCHEDULE.historyId, SCHEDULE.packId]) })));
-    assert.deepEqual(calls, [`PATCH ${inPack}/${SCHEDULE.historyId}`, `POST ${inPack}`, `DELETE ${inPack}/${SCHEDULE.packId}`]);
+    const { calls } = await recording(() => applySchedule(plan, state({ packInstalled: true, inPack: new Set([history, pack]) })));
+    assert.deepEqual(calls, [`PATCH ${inPack}/${history}`, `POST ${inPack}`, `PATCH ${inPack}/${files}`, `DELETE ${inPack}/${pack}`]);
+  });
+
+  it('repairs saved searches that 1.2.10 moved into the Pack without their scheduler job', async () => {
+    const { result, calls, moveBodies } = await recording(() => applySchedule(plan, state({ packInstalled: true, inPack: new Set([history, pack]) })), {
+      [`PATCH ${inPack}/${history}`]: [404],
+      [`DELETE ${inPack}/${pack}`]: [404],
+    });
+    assert.deepEqual(result, { inPack: true, packProblem: undefined, notDeleted: [] });
+    assert.deepEqual(calls, [
+      `PATCH ${inPack}/${history}`,
+      `PUT ${inPack}/${history}/move`,
+      `POST ${inPack}`,
+      `PATCH ${inPack}/${history}`,
+      `POST ${inPack}`,
+      `PATCH ${inPack}/${files}`,
+      `DELETE ${inPack}/${pack}`,
+      `PUT ${inPack}/${pack}/move`,
+      `DELETE ${saved}/${history}`,
+      `DELETE ${saved}/${pack}`,
+    ]);
+    assert.deepEqual(moveBodies, [{ context: null }, { context: null }]);
+  });
+
+  it('repairs only on HTTP 404', async () => {
+    const { calls } = await recording(
+      () => assert.rejects(applySchedule(plan, state({ packInstalled: true, inPack: new Set([history]) })), /Packs are not available/),
+      { [`PATCH ${inPack}/${history}`]: [500] },
+    );
+    assert.deepEqual(calls, [`PATCH ${inPack}/${history}`]);
   });
 
   it('keeps the saved searches outside a Pack when Cribl refuses to create it', async () => {
-    const { result, calls } = await recording(
-      () => applySchedule(plan, state({ outsidePack: new Set([SCHEDULE.historyId, SCHEDULE.packId]) })),
-      (call) => call === 'POST /m/default_search/packs',
-    );
+    const { result, calls } = await recording(() => applySchedule(plan, state({ outsidePack: new Set([history, pack]) })), {
+      [`POST ${packs}`]: [500],
+    });
     assert.equal(result.inPack, false);
     assert.match(result.packProblem ?? '', /Packs are not available/);
-    assert.deepEqual(calls, ['POST /m/default_search/packs', `PATCH ${saved}/${SCHEDULE.historyId}`, `POST ${saved}`, `DELETE ${saved}/${SCHEDULE.packId}`]);
+    assert.deepEqual(calls, [`POST ${packs}`, `PATCH ${saved}/${history}`, `POST ${saved}`, `DELETE ${saved}/${pack}`]);
   });
 
-  it('keeps the saved searches outside a Pack when Cribl refuses the first move', async () => {
-    const { result, calls } = await recording(
-      () => applySchedule(plan, state({ packInstalled: true, outsidePack: new Set([SCHEDULE.historyId, SCHEDULE.filesId]) })),
-      (call) => call.endsWith('/move'),
-    );
+  it('keeps the saved searches outside a Pack when Cribl creates the first one there without its scheduler job', async () => {
+    const { result, calls } = await recording(() => applySchedule(plan, state({ outsidePack: new Set([history, files]) })), {
+      [`PATCH ${inPack}/${history}`]: [404],
+    });
     assert.equal(result.inPack, false);
-    assert.deepEqual(calls, [`PUT ${saved}/${SCHEDULE.historyId}/move`, `PATCH ${saved}/${SCHEDULE.historyId}`, `PATCH ${saved}/${SCHEDULE.filesId}`]);
+    assert.match(result.packProblem ?? '', /without the scheduler job/);
+    assert.deepEqual(calls, [
+      `POST ${packs}`,
+      `POST ${inPack}`,
+      `PATCH ${inPack}/${history}`,
+      `DELETE ${inPack}/${history}`,
+      `PATCH ${saved}/${history}`,
+      `PATCH ${saved}/${files}`,
+    ]);
   });
 
-  it('reports a failed move once the Pack holds saved searches, instead of saving outside it', async () => {
-    await assert.rejects(
-      recording(
-        () => applySchedule(plan, state({ packInstalled: true, inPack: new Set([SCHEDULE.historyId]), outsidePack: new Set([SCHEDULE.filesId]) })),
-        (call) => call.endsWith('/move'),
-      ),
-      /Packs are not available/,
+  it('reports a saved search created in the Pack without its scheduler job once the Pack holds others', async () => {
+    await recording(
+      () => assert.rejects(applySchedule(plan, state({ packInstalled: true, inPack: new Set([history]) })), /without the scheduler job/),
+      { [`PATCH ${inPack}/${files}`]: [404] },
     );
   });
 
-  it('removes the saved searches in the Pack and outside it, then the Pack', async () => {
-    const { calls } = await recording(() =>
-      removeSchedule(state({ packInstalled: true, inPack: new Set([SCHEDULE.historyId]), outsidePack: new Set([SCHEDULE.filesId]) })),
+  it('reports old saved searches outside the Pack that Cribl does not delete, without failing the save', async () => {
+    const { result } = await recording(() => applySchedule(plan, state({ outsidePack: new Set([history]) })), {
+      [`DELETE ${saved}/${history}`]: [404],
+    });
+    assert.equal(result.inPack, true);
+    assert.equal(result.notDeleted.length, 1);
+    assert.match(result.notDeleted[0], new RegExp(history));
+  });
+
+  it('removes the saved searches in the Pack and outside it, then the Pack, moving one without its scheduler job out first', async () => {
+    const { calls } = await recording(
+      () => removeSchedule(state({ packInstalled: true, inPack: new Set([history, pack]), outsidePack: new Set([files]) })),
+      { [`DELETE ${inPack}/${pack}`]: [404] },
     );
-    assert.deepEqual(calls, [`DELETE ${inPack}/${SCHEDULE.historyId}`, `DELETE ${saved}/${SCHEDULE.filesId}`, `DELETE /m/default_search/packs/${SEARCH_PACK.id}`]);
+    assert.deepEqual(calls, [
+      `DELETE ${inPack}/${history}`,
+      `DELETE ${inPack}/${pack}`,
+      `PUT ${inPack}/${pack}/move`,
+      `DELETE ${saved}/${files}`,
+      `DELETE ${saved}/${pack}`,
+      `DELETE ${packs}/${SEARCH_PACK.id}`,
+    ]);
   });
 });

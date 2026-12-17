@@ -83,14 +83,14 @@ async function api(req, res, path, url) {
     state.packSaved.clear();
     return json(res, 200, { items: [], count: 0 });
   }
-  const moveMatch = path.match(/^\/m\/default_search\/search\/saved\/([^/]+)\/move$/);
-  if (moveMatch && method === 'PUT') {
-    const id = decodeURIComponent(moveMatch[1]);
+  const moveOutMatch = path.match(/^\/m\/default_search\/p\/([^/]+)\/search\/saved\/([^/]+)\/move$/);
+  if (moveOutMatch && method === 'PUT') {
+    const id = decodeURIComponent(moveOutMatch[2]);
     const { context } = JSON.parse(await readBody(req));
-    if (!state.saved.has(id) || context?.type !== 'pack' || context.id !== SEARCH_PACK || !state.searchPack) return json(res, 400, { message: 'Cannot move' });
-    state.packSaved.set(id, state.saved.get(id));
-    state.saved.delete(id);
-    return json(res, 200, { items: [state.packSaved.get(id)], count: 1 });
+    if (moveOutMatch[1] !== SEARCH_PACK || !state.packSaved.has(id) || context !== null || state.saved.has(id)) return json(res, 400, { message: 'Cannot move' });
+    state.saved.set(id, state.packSaved.get(id));
+    state.packSaved.delete(id);
+    return json(res, 200, { items: [state.saved.get(id)], count: 1 });
   }
   const savedList = path.match(/^\/m\/default_search(\/p\/[^/]+)?\/search\/saved$/);
   const savedItem = path.match(/^\/m\/default_search(\/p\/[^/]+)?\/search\/saved\/([^/]+)$/);

@@ -1,4 +1,4 @@
-import { errorMessage } from '../api/http.ts';
+import { ApiError, errorMessage } from '../api/http.ts';
 import { kvGet, kvPut } from '../api/kv.ts';
 import {
   createSavedSearch,
@@ -7,7 +7,7 @@ import {
   deleteSearchPack,
   listSavedSearches,
   listSearchPacks,
-  moveSavedSearchIntoPack,
+  moveSavedSearchOutOfPack,
   updateSavedSearch,
   type SavedSearch,
 } from '../api/savedSearch.ts';
@@ -66,7 +66,7 @@ export type ScheduleState = {
   packInstalled: boolean;
   /** IDs of the App's saved searches in its Search Pack. */
   inPack: Set<string>;
-  /** IDs of the App's saved searches outside the Search Pack. Saving the schedule moves them into it. */
+  /** IDs of the App's saved searches outside the Search Pack. Saving the schedule replaces them with saved searches in it. */
   outsidePack: Set<string>;
   runs: ScheduledRuns | undefined;
   runsError: string | undefined;
@@ -100,18 +100,46 @@ async function syncSaved(planned: SavedSearch[], existing: ReadonlySet<string>, 
   }
 }
 
-export type ApplyResult = { inPack: boolean; packProblem: string | undefined };
+export type ApplyResult = {
+  inPack: boolean;
+  packProblem: string | undefined;
+  /** Saved searches outside the Pack that Cribl refused to delete after the Pack took them over. */
+  notDeleted: string[];
+};
+
+/** Cribl answers HTTP 404 when it updates or deletes a scheduled saved search whose scheduler job is missing. */
+const lacksSchedulerJob = (error: unknown) => error instanceof ApiError && error.status === 404;
 
 /**
- * Saves the planned saved searches in the App's Search Pack, creating the Pack first. The App's saved searches outside it move in
- * when still planned; the rest are deleted only after the Pack holds the plan, so a failed step loses no schedule. When Cribl
- * refuses the Pack, or the first move, they are saved outside it.
+ * Creates `search` in the Search Pack and updates it once. Cribl can update a scheduled saved search only when the scheduler job
+ * that runs it exists, so the update shows right away whether this one will run.
+ */
+async function createInPack(search: SavedSearch, signal?: AbortSignal): Promise<void> {
+  await createSavedSearch(search, SEARCH_PACK.id, signal);
+  try {
+    await updateSavedSearch(search, SEARCH_PACK.id, signal);
+  } catch (error) {
+    if (!lacksSchedulerJob(error)) throw error;
+    const cleanup = await deleteSavedSearch(search.id, SEARCH_PACK.id, signal).then(
+      () => '',
+      (deleteError: unknown) => ` Removing it from the Pack failed too: ${errorMessage(deleteError)}`,
+    );
+    throw new Error(`Cribl Search created ${search.name} in the Search Pack without the scheduler job that runs it, so it would not run on its schedule.${cleanup}`);
+  }
+}
+
+/**
+ * Saves the planned saved searches in the App's Search Pack, creating the Pack first. Saved searches are never moved into the
+ * Pack, because Cribl moves them without their scheduler job: each is created there instead, and the App's saved searches
+ * outside the Pack are deleted only once the Pack holds the plan. A saved search in the Pack that lacks its scheduler job (moved
+ * there by 1.2.10) is moved back out to its job, created again in the Pack, and then deleted outside it. When Cribl refuses the
+ * Pack, or the first saved search in it, the saved searches are saved outside it.
  */
 export async function applySchedule(plan: SchedulePlan, state: ScheduleState, signal?: AbortSignal): Promise<ApplyResult> {
   const planned = plannedSearches(plan);
   const keepOutside = async (error: unknown): Promise<ApplyResult> => {
     await syncSaved(planned, state.outsidePack, undefined, signal);
-    return { inPack: false, packProblem: errorMessage(error) };
+    return { inPack: false, packProblem: errorMessage(error), notDeleted: [] };
   };
   if (!state.packInstalled) {
     try {
@@ -120,28 +148,64 @@ export async function applySchedule(plan: SchedulePlan, state: ScheduleState, si
       return keepOutside(error);
     }
   }
-  const moved = new Set<string>();
-  for (const id of state.outsidePack) {
-    if (state.inPack.has(id) || !planned.some((search) => search.id === id)) continue;
+  const outside = new Set(state.outsidePack);
+  let packHoldsSearches = state.inPack.size > 0;
+  for (const search of planned) {
+    if (state.inPack.has(search.id)) {
+      try {
+        await updateSavedSearch(search, SEARCH_PACK.id, signal);
+        continue;
+      } catch (error) {
+        if (!lacksSchedulerJob(error)) throw error;
+      }
+      await moveSavedSearchOutOfPack(search.id, SEARCH_PACK.id, signal);
+      outside.add(search.id);
+      await createInPack(search, signal);
+      continue;
+    }
     try {
-      await moveSavedSearchIntoPack(id, SEARCH_PACK.id, signal);
+      await createInPack(search, signal);
     } catch (error) {
-      if (state.inPack.size > 0 || moved.size > 0) throw error;
+      if (packHoldsSearches) throw error;
       return keepOutside(error);
     }
-    moved.add(id);
+    packHoldsSearches = true;
   }
-  await syncSaved(planned, new Set([...state.inPack, ...moved]), SEARCH_PACK.id, signal);
-  for (const id of state.outsidePack) {
-    if (!moved.has(id)) await deleteSavedSearch(id, undefined, signal);
+  for (const id of state.inPack) {
+    if (planned.some((search) => search.id === id)) continue;
+    try {
+      await deleteSavedSearch(id, SEARCH_PACK.id, signal);
+    } catch (error) {
+      if (!lacksSchedulerJob(error)) throw error;
+      await moveSavedSearchOutOfPack(id, SEARCH_PACK.id, signal);
+      outside.add(id);
+    }
   }
-  return { inPack: true, packProblem: undefined };
+  const notDeleted: string[] = [];
+  for (const id of outside) {
+    try {
+      await deleteSavedSearch(id, undefined, signal);
+    } catch (error) {
+      if (!lacksSchedulerJob(error)) throw error;
+      notDeleted.push(`${id}: ${errorMessage(error)}`);
+    }
+  }
+  return { inPack: true, packProblem: undefined, notDeleted };
 }
 
-/** Deletes the App's saved searches, then its Search Pack. */
+/** Deletes the App's saved searches, then its Search Pack. One that lacks its scheduler job in the Pack is moved out to it first. */
 export async function removeSchedule(state: ScheduleState, signal?: AbortSignal): Promise<void> {
-  for (const id of state.inPack) await deleteSavedSearch(id, SEARCH_PACK.id, signal);
-  for (const id of state.outsidePack) await deleteSavedSearch(id, undefined, signal);
+  const outside = new Set(state.outsidePack);
+  for (const id of state.inPack) {
+    try {
+      await deleteSavedSearch(id, SEARCH_PACK.id, signal);
+    } catch (error) {
+      if (!lacksSchedulerJob(error)) throw error;
+      await moveSavedSearchOutOfPack(id, SEARCH_PACK.id, signal);
+      outside.add(id);
+    }
+  }
+  for (const id of outside) await deleteSavedSearch(id, undefined, signal);
   if (state.packInstalled) await deleteSearchPack(SEARCH_PACK.id, signal);
 }
 

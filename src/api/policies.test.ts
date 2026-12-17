@@ -10,7 +10,7 @@ import {
   deleteSearchPack,
   listSavedSearches,
   listSearchPacks,
-  moveSavedSearchIntoPack,
+  moveSavedSearchOutOfPack,
   updateSavedSearch,
 } from './savedSearch.ts';
 import { listScheduledJobs, runSearch } from './search.ts';
@@ -131,7 +131,7 @@ describe('config/policies.yml', () => {
         await deleteSavedSearch(id, packId);
       }
     }
-    for (const id of [SCHEDULE.historyId, SCHEDULE.packId, SCHEDULE.filesId]) await moveSavedSearchIntoPack(id, SEARCH_PACK.id);
+    for (const id of [SCHEDULE.historyId, SCHEDULE.packId, SCHEDULE.filesId]) await moveSavedSearchOutOfPack(id, SEARCH_PACK.id);
 
     const policies = readPolicies();
     const undeclared = calls.filter(

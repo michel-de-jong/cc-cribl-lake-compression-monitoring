@@ -42,9 +42,9 @@ export async function deleteSavedSearch(id: string, packId: string | undefined, 
   await requestJson('DELETE', `${savedPath(packId)}/${encodeURIComponent(id)}`, undefined, signal);
 }
 
-/** Moves a saved search from outside every Pack into the Search Pack `packId`, keeping its ID. */
-export async function moveSavedSearchIntoPack(id: string, packId: string, signal?: AbortSignal): Promise<void> {
-  await requestJson('PUT', `${savedPath(undefined)}/${encodeURIComponent(id)}/move`, { context: { id: packId, type: 'pack' } }, signal);
+/** Moves a saved search out of the Search Pack `packId`, keeping its ID. Cribl moves the saved search but not its scheduler job. */
+export async function moveSavedSearchOutOfPack(id: string, packId: string, signal?: AbortSignal): Promise<void> {
+  await requestJson('PUT', `${savedPath(packId)}/${encodeURIComponent(id)}/move`, { context: null }, signal);
 }
 
 export async function listSearchPacks(signal?: AbortSignal): Promise<PackInfo[]> {

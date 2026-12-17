@@ -115,7 +115,11 @@ function ScheduleCard() {
     setIsSaving(true);
     try {
       const result = await applySchedule(plan, state);
-      if (result.packProblem === undefined) {
+      if (result.packProblem === undefined && result.notDeleted.length > 0) {
+        Toast.warning(
+          `Schedule saved in the Search Pack ${SEARCH_PACK.id}, but Cribl Search did not delete the old saved searches outside it (${result.notDeleted.join('; ')}). Check them under Cribl Search → Saved searches.`,
+        );
+      } else if (result.packProblem === undefined) {
         Toast.success(`Schedule saved in the Search Pack ${SEARCH_PACK.id}. The Overview uses the results after the first run.`);
       } else {
         Toast.warning(`Schedule saved outside a Search Pack, because Cribl Search refused the Search Pack ${SEARCH_PACK.id}: ${result.packProblem}`);
@@ -271,7 +275,13 @@ function ScheduleCard() {
           </Text>
           {moving && (
             <Text as="p">
-              {`The App's saved searches outside the Pack (${outsideIds}) move into it with the same IDs; any the schedule no longer needs are deleted. Packs are a Preview feature in Cribl Search: if Cribl refuses the Pack or the move, the saved searches stay outside it.`}
+              {`The App's saved searches outside the Pack (${outsideIds}) are created again in it with the same IDs, and deleted outside it with their stored results once the Pack holds the schedule. Packs are a Preview feature in Cribl Search: if Cribl refuses the Pack or the first saved search in it, the saved searches stay outside it.`}
+            </Text>
+          )}
+          {(state?.inPack.size ?? 0) > 0 && (
+            <Text as="p">
+              A saved search in the Pack that Cribl cannot update because its scheduler job is missing (version 1.2.10 moved them there
+              that way) is moved back out, created again in the Pack, and then deleted outside it.
             </Text>
           )}
           <ul className="numbered-list">

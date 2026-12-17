@@ -158,7 +158,7 @@ If a call is denied or fails, the App keeps working with what it could load and 
 | GET | `/api/v1/m/default_search/search/jobs/<job>`, `.../results` | Poll and read Search results, including the stored results of scheduled runs |
 | GET, POST | `/api/v1/m/default_search/search/saved` | List saved searches outside a Pack; create them there only when Cribl refuses the Search Pack (Preferences) |
 | PATCH, DELETE | `/api/v1/m/default_search/search/saved/cc_lake_compression_{history,pack,files}` | Update or remove the App's saved searches from before 1.2.10, which sit outside a Pack |
-| PUT | `/api/v1/m/default_search/search/saved/cc_lake_compression_{history,pack,files}/move` | Move those saved searches into the App's Search Pack |
+| PUT | `/api/v1/m/default_search/p/cc-lake-compression-searches/search/saved/cc_lake_compression_{history,pack,files}/move` | Move a saved search that 1.2.10 moved into the Pack without its scheduler job back out, to delete it there |
 | GET, POST, DELETE | `/api/v1/m/default_search/packs`, `.../packs/cc-lake-compression-searches` | Find, create, and remove the App's Search Pack |
 | GET, POST, PATCH, DELETE | `/api/v1/m/default_search/p/cc-lake-compression-searches/search/saved`, `.../saved/<id>` | The App's scheduled saved searches in its Search Pack |
 
@@ -175,7 +175,7 @@ None.
 
 * The App stores nothing in the browser. Its app-scoped KV store, which needs no policy, holds each Dataset's oldest-event time (`dataset-age/<Dataset>`), the last Overview (`overview/snapshot`, trimmed to stay under the store's value limit), the storage rate (`settings`), and the last Diagnostics file counts (`file-sizes/latest`).
 * The scheduled refresh, when set up, creates the Cribl Search Pack `cc-lake-compression-searches` (Cribl Search, Packs) with up to three saved searches: `cc_lake_compression_history` (Stream's `cribl_metrics`), `cc_lake_compression_pack` (the metrics Dataset, when the Pack is installed), and `cc_lake_compression_files` (files per Dataset, daily unless given its own cron). They run as the user who saved them, are shared so every App user can read their results, and keep their last 2 results.
-* Versions before 1.2.10 saved these searches outside a Pack. Saving the schedule moves them into the Search Pack with the same IDs, and deletes any the schedule no longer needs only after the Pack holds the rest. If Cribl refuses to create the Pack or to move the first saved search (Packs are a Preview feature in Cribl Search), they stay outside it and the App says why. **Remove schedule** deletes the saved searches and the Search Pack.
+* Versions before 1.2.10 saved these searches outside a Pack. Saving the schedule creates them again in the Search Pack with the same IDs, updates each once to check that Cribl gave it the scheduler job that runs it, and deletes the old ones outside the Pack only after that. The App never moves a saved search into the Pack, because Cribl moves it without its scheduler job. If Cribl refuses to create the Pack, or creates the first saved search in it without a scheduler job (Packs are a Preview feature in Cribl Search), the saved searches stay outside it and the App says why. **Remove schedule** deletes the saved searches and the Search Pack.
 * Setup creates the Lake Dataset `cc_lake_compression_metrics` (90 days, JSON). In each selected Worker Group it installs the Pack `cribl-lake-compression-metrics` (the rollup Pipeline), the Cribl Lake Destination `lake_compression_metrics_writer`, and the Route `lake_compression_out_bytes` at the top of the `default` routing table. The Route copies `total.out_bytes` of Cribl Lake Destinations from the built-in Cribl Internal metrics Source (a singleton Stream creates in every group; Setup never changes it) and is not final, so other Routes still get every event. Setup commits only the Pack and the files it changed, and skips a group whose routing table (`local/cribl/pipelines/route.yml`) or `local/cribl/outputs.yml` already has uncommitted changes. The Pack writes one event per Cribl Lake Destination, Worker Group, and 5-minute window with these fields: `_time`, `bytes`, `output`, `worker_group`, `metric_name`, `schema_version`. Diagnostics shows the measured volume.
 * Setup commits only the Pack's files and the group files it changed during the run; other pending changes stay uncommitted. It never deploys changes it did not commit.
 * Uninstall removes the Pack from a group, commits that removal, and deploys it. The metrics Dataset and its data are kept until retention ends; delete the Dataset in Cribl Lake if you no longer need it.
@@ -211,6 +211,9 @@ This app is intended for internal use and proof-of-concept workflows. It should 
 * The Overview uses a scheduled run only after it completes. **Settings, Preferences** shows the last run of each saved search and any failure.
 * If the schedule is marked out of date (for example after installing the Pack or adding Datasets, or after upgrading to a version with a new query), save it again.
 * Before 1.2.9 the App never found the scheduled runs (Cribl Search rejected its jobs request without an `offset`) and hid that error, so the Overview kept the view from the last time the Searches ran. Errors from that lookup now show on the Overview and in **Settings, Preferences**.
+
+### Saving The Schedule Fails With HTTP 404, "scheduledSearch_… ID Does Not Exist"
+* Version 1.2.10 moved the saved searches into the Search Pack, and Cribl moved them without the scheduler job that runs them, so they cannot be updated and do not run. Install 1.2.11 or later and save the schedule in **Settings, Preferences**: the App moves each of them back out to its scheduler job, creates it again in the Pack, and then deletes the old one.
 
 ### Scheduled Runs Stop After Moving To The Search Pack
 * Packs are a Preview feature in Cribl Search. If **Settings, Preferences** shows no completed run for a saved search in the Pack after its cron should have run, check the saved search under Cribl Search, Packs, `cc-lake-compression-searches`. The Overview keeps its saved view and says when the scheduled Searches have not completed recently; **Run Searches now** still works.
@@ -291,7 +294,7 @@ No license has been chosen yet.
 |---|---|
 | App Name | Cribl Lake Compression Monitoring |
 | App ID | cc-cribl-lake-compression-monitoring |
-| Version | 1.2.10 |
+| Version | 1.2.11 |
 | Author | Internal Team |
 | Support Model | internal-only |
 | Support Label | Internal Only |

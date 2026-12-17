@@ -95,13 +95,13 @@ policies:
     actions: ['PATCH', 'DELETE']
   - object: '/m/default_search/search/saved/cc_lake_compression_files'
     actions: ['PATCH', 'DELETE']
-  # The App's Search Pack, which holds the scheduled saved searches since 1.2.10. '/m/*/packs' above lists and creates it;
-  # the App's saved searches outside it (from earlier versions) move into it.
-  - object: '/m/default_search/search/saved/cc_lake_compression_history/move'
+  # The App's Search Pack, which holds the scheduled saved searches since 1.2.10. '/m/*/packs' above lists and creates it.
+  # Saved searches that 1.2.10 moved into it without their scheduler job move back out, to be deleted there.
+  - object: '/m/default_search/p/cc-lake-compression-searches/search/saved/cc_lake_compression_history/move'
     actions: ['PUT']
-  - object: '/m/default_search/search/saved/cc_lake_compression_pack/move'
+  - object: '/m/default_search/p/cc-lake-compression-searches/search/saved/cc_lake_compression_pack/move'
     actions: ['PUT']
-  - object: '/m/default_search/search/saved/cc_lake_compression_files/move'
+  - object: '/m/default_search/p/cc-lake-compression-searches/search/saved/cc_lake_compression_files/move'
     actions: ['PUT']
   - object: '/m/default_search/packs/cc-lake-compression-searches'
     actions: ['GET', 'DELETE']
