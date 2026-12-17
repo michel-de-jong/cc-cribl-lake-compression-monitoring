@@ -41,8 +41,8 @@ export function DocumentationPage() {
           <h2>Fast opening with a schedule</h2>
           <p>
             The App saves the last Overview and shows it right away on the next visit. With a scheduled refresh (Settings → Preferences),
-            saved searches in Cribl Search measure the volume on a schedule and the App reads their stored results, so opening it runs no
-            Search. Refresh always runs the Searches again.
+            saved searches in Cribl Search measure the volume on a schedule and the App reads their cached results, so opening it runs no
+            Search. The header says when the cached results are from. Run Searches now measures again and can take several minutes.
           </p>
 
           <h2>Growth and cost</h2>
@@ -54,7 +54,9 @@ export function DocumentationPage() {
           <h2>Small files</h2>
           <p>
             A Dataset is flagged when its files hold under a megabyte on average, from the daily files Search or the last File sizes run in
-            Diagnostics. Its page shows files per day and the recommended Max file open time and Max file idle time.
+            Diagnostics. Both list the stored files with the .show objects command, which reads no events and works for every Lake
+            Dataset, including Lakehouse ones. Its page shows files per day, the data per file, and the recommended Max file open time and
+            Max file idle time.
           </p>
 
           <h2>Not counted</h2>

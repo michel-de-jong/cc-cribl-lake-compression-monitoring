@@ -22,11 +22,11 @@ const STATUS_OPTIONS = ROW_STATES.map((state) => ({ value: state, label: stateIn
 const ACTIVITY_TEXT: Record<MonitorActivity, string> = {
   checking: 'Checking for newer results…',
   scheduled: 'Loading the latest scheduled results…',
-  live: 'Running Searches…',
+  live: 'Running Searches; this can take several minutes…',
 };
 
 export function OverviewPage() {
-  const { data, source, activity, error, saveProblem, refresh } = useMonitor();
+  const { data, source, activity, error, saveProblem, scheduleProblem, runSearches } = useMonitor();
   const { preferences } = usePreferences();
   const isLoading = activity !== undefined;
   const [params, setParams] = useSearchParams();
@@ -47,6 +47,7 @@ export function OverviewPage() {
   const smallFileRows = allRows.filter((row) => row.files?.smallFiles);
   const [now] = useState(() => Date.now());
   const outdated = data !== undefined && source === 'snapshot' && !isLoading && isOutdated(data.origin, data.refreshedAt, now);
+  const fromSchedule = data?.origin.kind === 'scheduled';
 
   const exportCsv = () => downloadText(`lake-compression-${formatUtcDay(Date.now())}.csv`, toCsv(visibleRows), 'text/csv;charset=utf-8');
 
@@ -68,27 +69,41 @@ export function OverviewPage() {
             <Button variant="secondary" leadingIcon={Download} onClick={exportCsv} disabled={visibleRows.length === 0}>
               Export CSV
             </Button>
-            <Button variant="secondary" leadingIcon={Reload} onClick={refresh} pending={activity === 'live'}>
-              Refresh
+            <Button variant="secondary" leadingIcon={Reload} onClick={runSearches} pending={activity === 'live'}>
+              Run Searches now
             </Button>
           </div>
         }
       />
       <div className="page-body">
+        {data && (fromSchedule || source === 'snapshot') && (
+          <Text as="p" variant="body-sm-normal" color="secondary">
+            {fromSchedule
+              ? 'These are the cached results of the scheduled saved searches, so opening the App starts no Search.'
+              : 'This is the view saved after the Searches last ran.'}{' '}
+            Run Searches now measures again and can take several minutes.
+          </Text>
+        )}
+        {scheduleProblem && (
+          <Alert appearance="warning" title="Could not check for newer scheduled results">
+            {scheduleProblem}
+          </Alert>
+        )}
         {error && (
           <Alert appearance="danger" title="Could not load compression data">
             {error}
           </Alert>
         )}
         {data && <LoadProblems problems={data.problems} title="Some data could not be loaded" />}
-        {outdated && (
+        {outdated && !scheduleProblem && (
           <Alert
             appearance="info"
-            title="This view may be out of date"
-            action={{ label: 'Set up a schedule', onClick: () => navigate('/settings/preferences') }}
+            title={fromSchedule ? 'The scheduled Searches have not completed recently' : 'This view may be out of date'}
+            action={{ label: fromSchedule ? 'Check the schedule' : 'Set up a schedule', onClick: () => navigate('/settings/preferences') }}
           >
-            The Overview shows the view saved on your last visit. Select Refresh to run the Searches again, or let a scheduled Search
-            keep it current without running Searches when the App opens.
+            {fromSchedule
+              ? 'Settings → Preferences shows the last run of each scheduled Search and why it failed. Run Searches now to measure without waiting.'
+              : 'Run Searches now to measure again, or let a scheduled Search keep the Overview current so the App opens with recent results.'}
           </Alert>
         )}
         {saveProblem && (

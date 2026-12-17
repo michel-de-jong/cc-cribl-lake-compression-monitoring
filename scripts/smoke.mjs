@@ -39,12 +39,12 @@ function historyRows() {
   return rows;
 }
 
-const state = { kv: new Map(), saved: new Map(), jobs: new Map(), scheduled: [], searchPosts: 0, seq: 0 };
+const state = { kv: new Map(), saved: new Map(), jobs: new Map(), scheduled: [], scheduledFails: false, searchPosts: 0, seq: 0 };
 
 function resultsFor(query) {
   if (query.includes('cribl_metrics') && query.includes('total.out_bytes')) return historyRows();
   if (query.includes('| limit 1')) return [{ _time: Date.now() / 1000 }];
-  if (query.includes('dcount(source)')) return [{ dataset: 'firewall_logs', events: 24000, files: 2000 }, { dataset: 'web_logs', events: 4e6, files: 48 }];
+  if (query.startsWith('.show objects(')) return [{ dataset: 'firewall_logs', files: 2000, bytes: 1e7 }, { dataset: 'web_logs', files: 48, bytes: 4e9 }];
   return [];
 }
 
@@ -95,7 +95,16 @@ async function api(req, res, path, url) {
       state.jobs.set(id, resultsFor(body.query));
       return json(res, 200, { items: [{ id, status: 'new' }], count: 1 });
     }
-    if (url.searchParams.get('type') === 'scheduled') return json(res, 200, { items: state.scheduled, count: state.scheduled.length });
+    if (url.searchParams.get('type') === 'scheduled') {
+      // Cribl Search answers this way when `limit` comes without `offset`.
+      if (url.searchParams.has('limit') && !url.searchParams.has('offset')) {
+        return json(res, 400, { message: "missing 'offset' parameter, 'offset' is required when 'limit' is provided" });
+      }
+      if (state.scheduledFails) return json(res, 500, { message: 'jobs list unavailable' });
+      const offset = Number(url.searchParams.get('offset'));
+      const page = state.scheduled.slice(offset, offset + Number(url.searchParams.get('limit') ?? state.scheduled.length));
+      return json(res, 200, { items: page, count: page.length });
+    }
   }
   const resultsMatch = path.match(/^\/m\/default_search\/search\/jobs\/([^/]+)\/results$/);
   if (resultsMatch) {
@@ -160,7 +169,8 @@ const has = (html, text) => html.includes(text);
 try {
   let html = await dom('/');
   expect('first visit renders the Overview with Datasets', has(html, 'web_logs') && has(html, 'Storage cost per month'));
-  expect('first visit runs Searches (no snapshot, no schedule)', state.searchPosts > 0 && has(html, 'Searched at'));
+  expect('first visit runs Searches (no snapshot, no schedule)', state.searchPosts > 0 && has(html, 'Results of the Searches run at'));
+  expect('the Overview offers Run Searches now', has(html, 'Run Searches now'));
   expect('first visit saves a snapshot', state.kv.has('/kvstore/overview/snapshot'));
   expect('no error boundary on the Overview', !has(html, 'Something went wrong'));
 
@@ -168,14 +178,23 @@ try {
   html = await dom('/');
   expect('second visit shows the snapshot without starting a Search job', state.searchPosts === before && has(html, 'web_logs'));
 
+  const scheduledSaved = { enabled: true, cronSchedule: '5 */4 * * *', tz: 'UTC', keepLastN: 2 };
+  state.saved.set('cc_lake_compression_history', { id: 'cc_lake_compression_history', name: 'Lake compression - Stream volume history', query: 'x', schedule: scheduledSaved });
+  state.saved.set('cc_lake_compression_files', { id: 'cc_lake_compression_files', name: 'Lake compression - files per Dataset', query: 'y', schedule: scheduledSaved });
+  state.scheduledFails = true;
+  html = await dom('/');
+  expect('a failed scheduled-runs lookup is shown and keeps the snapshot', state.searchPosts === before && has(html, 'Could not check for newer scheduled results'));
+  state.scheduledFails = false;
+
   state.jobs.set('cc_lake_compression_history.1.a', historyRows());
-  state.jobs.set('cc_lake_compression_files.1.b', resultsFor('dcount(source)'));
+  state.jobs.set('cc_lake_compression_files.1.b', resultsFor('.show objects(firewall_logs, web_logs)'));
   state.scheduled = [
     { id: 'cc_lake_compression_history.1.a', correlationId: 'cc_lake_compression_history', status: 'completed', timeCreated: Date.now(), timeCompleted: Date.now() },
     { id: 'cc_lake_compression_files.1.b', correlationId: 'cc_lake_compression_files', status: 'completed', timeCreated: Date.now(), timeCompleted: Date.now() },
   ];
   html = await dom('/');
-  expect('a newer scheduled run replaces the snapshot without starting a Search job', state.searchPosts === before && has(html, 'From the scheduled Search'));
+  expect('a newer scheduled run replaces the snapshot without starting a Search job', state.searchPosts === before && has(html, 'Cached results of the scheduled Searches'));
+  expect('the Overview says its results are cached and that running the Searches takes a while', has(html, 'cached results of the scheduled saved searches') && has(html, 'can take several minutes'));
   expect('scheduled file counts flag small files on the Overview', has(html, 'writes small files') && has(html, 'firewall_logs'));
 
   html = await dom('/datasets/firewall_logs');
@@ -186,6 +205,7 @@ try {
   html = await dom('/datasets/missing');
   expect('unknown Dataset shows not found', has(html, 'Dataset not found'));
 
+  state.saved.clear();
   const settingsBefore = state.searchPosts;
   html = await dom('/settings/preferences');
   expect('Preferences tab renders the schedule and the cost rate', has(html, 'Scheduled refresh') && has(html, 'Storage cost rate') && has(html, 'Set up schedule'));

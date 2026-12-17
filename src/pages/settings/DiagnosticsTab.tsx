@@ -190,8 +190,8 @@ export function DiagnosticsTab() {
         <Card.Header>
           <Card.Title>File sizes</Card.Title>
           <Card.Description>
-            Optional. Counts the files and events each Dataset received in the last 24 hours and shows the average data per file. A
-            ratio below 1:1 usually means many small files.
+            Optional. Lists the files each Dataset wrote in the last 24 hours and shows their average stored size and the data Stream
+            sent per file. A ratio below 1:1 usually means many small files.
           </Card.Description>
         </Card.Header>
         <Card.Content>
@@ -202,7 +202,7 @@ export function DiagnosticsTab() {
           </div>
         </Card.Content>
       </Card>
-      {filesOutcome && <CheckCard title="File sizes" description="Files and events per Dataset in the last 24 hours" outcome={filesOutcome} />}
+      {filesOutcome && <CheckCard title="File sizes" description="Files per Dataset in the last 24 hours" outcome={filesOutcome} />}
 
       {sampleOutcome && <CheckCard title={`Sampled check: ${sampleDataset ?? ''}`} description="Stream count vs. stored event text" outcome={sampleOutcome} />}
 
@@ -221,14 +221,14 @@ export function DiagnosticsTab() {
       <Modal
         isOpen={filesConfirm}
         onIsOpenChange={setFilesConfirm}
-        title="Run file size Searches?"
-        confirmButtonText="Run Searches"
+        title="Run the file size check?"
+        confirmButtonText="Run check"
         cancelButtonText="Cancel"
         onConfirm={() => void runFiles()}
       >
         <Text as="p">
-          This runs one Cribl Search job per Dataset over its last 24 hours of stored data, a few at a time. It uses Search capacity but
-          changes nothing.
+          This runs two Cribl Search jobs: one lists the files each Dataset wrote in the last 24 hours without reading their events,
+          and one sums the bytes Stream sent. It changes nothing.
         </Text>
       </Modal>
     </div>

@@ -15,7 +15,7 @@ async function persist(data: MonitorData, signal: AbortSignal): Promise<string |
 
 /**
  * Opening the App shows the saved snapshot at once and replaces it only with newer scheduled results, so no Search job starts.
- * Searches run only on Refresh, or when there is neither a snapshot nor a scheduled run.
+ * Searches run only on request, or when there is neither a snapshot nor a scheduled run.
  */
 export function MonitorProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<MonitorData>();
@@ -23,10 +23,11 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
   const [activity, setActivity] = useState<MonitorActivity | undefined>();
   const [error, setError] = useState<string>();
   const [saveProblem, setSaveProblem] = useState<string>();
+  const [scheduleProblem, setScheduleProblem] = useState<string>();
   const controller = useRef<AbortController | undefined>(undefined);
   const started = useRef(false);
 
-  const start = useCallback((reason: 'open' | 'refresh') => {
+  const start = useCallback((reason: 'open' | 'search') => {
     controller.current?.abort();
     const current = new AbortController();
     controller.current = current;
@@ -44,7 +45,10 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
 
     const open = async () => {
       setActivity('checking');
-      const runs = loadScheduledRuns(signal).catch(() => undefined);
+      const runs = loadScheduledRuns(signal).then(
+        (value) => ({ value, error: undefined }),
+        (cause: unknown) => ({ value: undefined, error: errorMessage(cause) }),
+      );
       const snapshot = await readSnapshot(signal).catch(() => undefined);
       if (signal.aborted) return;
       if (snapshot) {
@@ -53,10 +57,11 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
       }
       const latest = await runs;
       if (signal.aborted) return;
-      const next = initialLoad(snapshot, latest?.history.completed?.ranAt);
+      setScheduleProblem(latest.error);
+      const next = initialLoad(snapshot, latest.value?.history.completed?.ranAt);
       switch (next) {
         case 'scheduled':
-          if (latest) await load({ kind: 'scheduled', runs: latest });
+          if (latest.value) await load({ kind: 'scheduled', runs: latest.value });
           return;
         case 'live':
           await load({ kind: 'live' });
@@ -71,7 +76,8 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
     };
 
     setError(undefined);
-    (reason === 'refresh' ? load({ kind: 'live' }) : open())
+    if (reason === 'search') setScheduleProblem(undefined);
+    (reason === 'search' ? load({ kind: 'live' }) : open())
       .catch((cause: unknown) => {
         if (!signal.aborted) setError(errorMessage(cause));
       })
@@ -80,9 +86,9 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
       });
   }, []);
 
-  const refresh = useCallback(() => {
+  const runSearches = useCallback(() => {
     started.current = true;
-    start('refresh');
+    start('search');
   }, [start]);
 
   const ensureStarted = useCallback(() => {
@@ -100,8 +106,8 @@ export function MonitorProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ data, source, activity, error, saveProblem, refresh, ensureStarted }),
-    [data, source, activity, error, saveProblem, refresh, ensureStarted],
+    () => ({ data, source, activity, error, saveProblem, scheduleProblem, runSearches, ensureStarted }),
+    [data, source, activity, error, saveProblem, scheduleProblem, runSearches, ensureStarted],
   );
   return <MonitorContext.Provider value={value}>{children}</MonitorContext.Provider>;
 }

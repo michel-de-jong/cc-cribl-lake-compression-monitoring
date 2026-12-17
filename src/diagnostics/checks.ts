@@ -5,7 +5,6 @@ import { getRouteTable, listInputs, listLakeOutputs } from '../api/stream.ts';
 import { getSystemInfo, queryLeaderMetrics } from '../api/system.ts';
 import type { LakeDataset } from '../api/types.ts';
 import {
-  AGE_PROBE_CONCURRENCY,
   LAKE_OUTPUT_PREFIX,
   METRICS_DATASET_ID,
   METRICS_RETENTION_DAYS,
@@ -14,11 +13,9 @@ import {
   SMALL_FILE_BYTES,
   SOURCE_METRIC_SUFFIX,
 } from '../config.ts';
-import { readSavedAge } from '../data/datasetAge.ts';
-import { saveFileCounts } from '../data/scheduled.ts';
+import { fileCountsFromRows, saveFileCounts, type FilesRow } from '../data/scheduled.ts';
 import { loadGroups, type GroupSummary, type LoadProblem } from '../data/monitor.ts';
-import { heldDays } from '../domain/age.ts';
-import { isHiddenDataset, storedEndMs } from '../domain/coverage.ts';
+import { isHiddenDataset } from '../domain/coverage.ts';
 import {
   alignedWindow,
   bytesByDataset,
@@ -26,12 +23,13 @@ import {
   compareVersions,
   crossCheck,
   eventsByDataset,
+  fileSizeParts,
   fileSizeRow,
-  type FileSizeRow,
 } from '../domain/diagnostics.ts';
 import { formatBytes, formatPercent } from '../domain/format.ts';
 import { buildOutputIndex, normalizeOutputId, type OutputRef } from '../domain/mapping.ts';
 import { buildHistoryEventsQuery } from '../domain/query.ts';
+import { buildFilesQuery } from '../domain/schedule.ts';
 import { internalSourceState, routeFilter } from '../pack/definition.ts';
 
 export type CheckStatus = 'pass' | 'warn' | 'fail' | 'info';
@@ -395,11 +393,11 @@ export const CHECKS: Check[] = [
   eventCountCheck,
 ];
 
-const formatCount = (value: number | undefined) => (value === undefined ? '?' : Math.round(value).toLocaleString('en-US'));
+const formatCount = (value: number) => Math.round(value).toLocaleString('en-US');
 
 /**
- * Files and events each Dataset received in the last 24 hours, with the average data per file. One Search per Dataset, so it
- * runs only on request.
+ * Files each Dataset wrote in the last 24 hours and their stored size, from one `.show objects` listing that reads no events, with
+ * the bytes Stream sent per file. Runs only on request.
  */
 export async function runFileSizeCheck(context: CheckContext): Promise<CheckResult> {
   const now = Date.now();
@@ -408,75 +406,50 @@ export async function runFileSizeCheck(context: CheckContext): Promise<CheckResu
   if (datasets.length === 0) return { status: 'info', summary: 'No Datasets with stored data.', details: [], raw: [] };
 
   const index = buildOutputIndex(groups.map((group) => ({ groupId: group.id, outputs: group.lakeOutputs ?? [] })));
-  const sent = await runSearch<Record<string, unknown>>({
-    query: `${metricsFilter}\n${lakeOutputsOnly}\n| summarize bytes=sum(bytes) by output, worker_group`,
-    earliest: '-24h',
-    latest: 'now',
-  }).then(
-    (result) => bytesByDataset(result.events, index),
-    () => new Map<string, number>(),
+  const [sent, listed] = await Promise.all([
+    runSearch<Record<string, unknown>>({
+      query: `${metricsFilter}\n${lakeOutputsOnly}\n| summarize bytes=sum(bytes) by output, worker_group`,
+      earliest: '-24h',
+      latest: 'now',
+    }).then(
+      (result) => bytesByDataset(result.events, index),
+      () => new Map<string, number>(),
+    ),
+    runSearch<FilesRow>({ query: buildFilesQuery(datasets.map((dataset) => dataset.id)), earliest: '-24h', latest: 'now' }).then(
+      (result) => ({ counts: fileCountsFromRows(result.events, now), error: undefined }),
+      (error: unknown) => ({ counts: undefined, error: errorMessage(error) }),
+    ),
+  ]);
+  if (listed.counts === undefined) return { status: 'fail', summary: 'Could not list the files of the Datasets.', details: [listed.error], raw: [] };
+
+  const counts = listed.counts;
+  const rows = datasets.map((dataset) =>
+    fileSizeRow({
+      datasetId: dataset.id,
+      format: dataset.format,
+      files: counts.get(dataset.id)?.files ?? 0,
+      fileBytes: counts.get(dataset.id)?.bytes,
+      streamBytes: sent.get(dataset.id),
+      storedBytes: undefined,
+      heldDays: undefined,
+    }),
   );
-
-  const queue = [...datasets];
-  const rows: FileSizeRow[] = [];
-  const failures: string[] = [];
-  const worker = async () => {
-    for (let dataset = queue.shift(); dataset; dataset = queue.shift()) {
-      try {
-        const [counts, oldestMs] = await Promise.all([
-          runSearch<Record<string, unknown>>({
-            query: `dataset=${JSON.stringify(dataset.id)}\n| summarize events=count(), files=dcount(source)`,
-            earliest: '-24h',
-            latest: 'now',
-          }),
-          dataset.retentionPeriodInDays === undefined
-            ? undefined
-            : readSavedAge({ id: dataset.id, retentionDays: dataset.retentionPeriodInDays }),
-        ]);
-        const row = counts.events[0] ?? {};
-        rows.push(
-          fileSizeRow({
-            datasetId: dataset.id,
-            format: dataset.format,
-            events: Number(row.events ?? 0),
-            files: Number(row.files ?? 0),
-            streamBytes: sent.get(dataset.id),
-            storedBytes: dataset.metrics?.currentSizeBytes,
-            heldDays:
-              oldestMs === undefined || dataset.retentionPeriodInDays === undefined
-                ? undefined
-                : heldDays(oldestMs, storedEndMs(dataset.metrics?.metricsDate, now), dataset.retentionPeriodInDays),
-          }),
-        );
-      } catch (error) {
-        failures.push(`${dataset.id}: ${errorMessage(error)}`);
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(AGE_PROBE_CONCURRENCY, datasets.length) }, worker));
-
   const withFiles = rows.filter((row) => row.files > 0).sort((a, b) => a.datasetId.localeCompare(b.datasetId));
   const small = withFiles.filter((row) => row.smallFiles);
   const details = withFiles.map((row) => {
-    const sizes = [
-      row.sentBytesPerFile !== undefined && `${formatBytes(row.sentBytesPerFile)} sent`,
-      row.storedBytesPerFile !== undefined && `about ${formatBytes(row.storedBytesPerFile)} stored`,
-    ].filter((part): part is string => typeof part === 'string');
+    const sizes = fileSizeParts(row);
     return (
-      `${row.datasetId} (${row.format ?? 'unknown format'}): ${formatCount(row.files)} files per day, ${formatCount(row.eventsPerFile)} events per file` +
+      `${row.datasetId} (${row.format ?? 'unknown format'}): ${formatCount(row.files)} files per day` +
       `${sizes.length > 0 ? `, ${sizes.join(' and ')} per file` : ''}${row.smallFiles ? '. Small files.' : '.'}`
     );
   });
   const quiet = rows.filter((row) => row.files === 0).map((row) => row.datasetId);
-  if (quiet.length > 0) details.push(`No data in the last 24 hours: ${quiet.sort().join(', ')}.`);
-  details.push(...failures);
-  if (rows.length > 0) {
-    try {
-      await saveFileCounts(now, rows);
-      details.push('Saved for the Overview, which flags small files from these counts until a newer count replaces them.');
-    } catch (error) {
-      details.push(`Could not save the counts for the Overview: ${errorMessage(error)}`);
-    }
+  if (quiet.length > 0) details.push(`No files written in the last 24 hours: ${quiet.sort().join(', ')}.`);
+  try {
+    await saveFileCounts(now, rows);
+    details.push('Saved for the Overview, which flags small files from these counts until a newer count replaces them.');
+  } catch (error) {
+    details.push(`Could not save the counts for the Overview: ${errorMessage(error)}`);
   }
   if (small.length > 0) {
     details.push(
@@ -484,7 +457,7 @@ export async function runFileSizeCheck(context: CheckContext): Promise<CheckResu
     );
   }
   return {
-    status: failures.length > 0 && withFiles.length === 0 ? 'fail' : small.length > 0 ? 'warn' : 'pass',
+    status: small.length > 0 ? 'warn' : 'pass',
     summary:
       withFiles.length === 0
         ? 'No files written in the last 24 hours.'

@@ -97,7 +97,7 @@ Other constants live in `src/config.ts`:
 * Run Setup in every Worker Group that writes to Cribl Lake. Groups without the Pack are named in row warnings.
 * About an hour after Setup, run Diagnostics again and check **Pack bytes vs. Leader metrics**, **Metrics Dataset volume**, and **Stream events vs. stored events**.
 * For Parquet Datasets, optionally run the sampled check in Diagnostics to see how Stream's byte count compares with the stored event text.
-* For a ratio below 1:1, run **File sizes** in Diagnostics: it shows the files per day and the average data per file for each Dataset (one Search per Dataset, on request). The result is saved, so the Overview flags small files from it until a newer count replaces it.
+* For a ratio below 1:1, run **File sizes** in Diagnostics: it shows the files per day and the average data per file for each Dataset (one `.show objects` Search that reads no events, on request). The result is saved, so the Overview flags small files from it until a newer count replaces it.
 
 ### How the numbers are calculated
 * **Stored size**: Lake's `currentSizeBytes` for the Dataset, calculated once a day; the date is shown in **Size date**.
@@ -109,13 +109,13 @@ Other constants live in `src/config.ts`:
 * **Measured / held**: days of held data whose volume was measured, out of the days of data the Dataset holds.
 * **At full retention**: stored size divided by held days, times the retention. Shown once a Dataset holds at least a day of data.
 * **Storage cost**: stored GB (1 GB = 10^9 bytes) times the rate in **Settings, Preferences**. An estimate only: FinOps Center shows actual usage.
-* **Small files**: files per day from a Search that counts distinct files (`dcount(source)`) over the last 24 hours, divided into the bytes Stream sent on the last full day (or the average stored bytes per day). Under 1 MB per file is flagged.
+* **Small files**: the files each Dataset wrote in the last 24 hours and their stored bytes, from `.show objects`, which lists the stored files without reading events and works for Lakehouse Datasets too. The data per file is the bytes Stream sent on the last full day divided by the files, or the files' stored bytes divided by the files when Stream's bytes are unknown. Under 1 MB per file is flagged.
 
 ### Where the Overview data comes from
 * The first visit runs the Searches, then saves the result in the App's KV store.
-* Later visits show that saved view right away. If a scheduled run finished after it was saved, the App reads that run's stored results (no new Search) and saves the new view. Otherwise it starts nothing; **Refresh** runs the Searches again.
-* Scheduled loads reuse saved Dataset ages and do not probe new ones, so a new Dataset shows **Age unknown** until the next Refresh.
-* The header says whether the numbers come from the scheduled Search or from Searches the App ran, and when.
+* Later visits show that saved view right away. If a scheduled run finished after it was saved, the App reads that run's stored results (no new Search) and saves the new view. Otherwise it starts nothing; **Run Searches now** runs the Searches again, which can take several minutes.
+* Scheduled loads reuse saved Dataset ages and do not probe new ones, so a new Dataset shows **Age unknown** until the Searches run again.
+* The header says whether the numbers are cached results of the scheduled Searches or results of Searches the App ran, and when. If the App cannot look up the scheduled runs, the Overview says why and keeps the saved view.
 
 ### Caveats
 * Lake reports only the total stored size, so a ratio is **Estimated** until every held day was measured. The estimate assumes a steady daily volume, so it can be off when volume swings. Datasets with retention over 90 days always stay Estimated.
@@ -188,7 +188,7 @@ This app is intended for internal use and proof-of-concept workflows. It should 
 * Ratios are estimates until every held day was measured; Datasets with retention over 90 days always show an estimate.
 * Destinations with a per-event (dynamic) Dataset cannot be attributed.
 * Stored size comes from a daily calculation in Lake.
-* Scheduled runs read whatever the saving user may see in Cribl Search. If App users cannot see the scheduled jobs, the Overview falls back to the saved view and Refresh.
+* Scheduled runs read whatever the saving user may see in Cribl Search. If App users cannot see the scheduled jobs, the Overview falls back to the saved view and **Run Searches now**.
 
 ## Troubleshooting
 
@@ -200,12 +200,16 @@ This app is intended for internal use and proof-of-concept workflows. It should 
 * A ratio needs at least an hour of measured volume. Check **Setup in each Worker Group** in Diagnostics.
 
 ### Status "Age unknown"
-* The Search jobs that find a Dataset's oldest event failed; the error is shown above the table. **Refresh** retries. The first load after installing or upgrading runs these Searches for every Dataset Stream writes to, so it takes longer.
+* The Search jobs that find a Dataset's oldest event failed; the error is shown above the table. **Run Searches now** retries. The first load after installing or upgrading runs these Searches for every Dataset Stream writes to, so it takes longer.
 * If **Output names in Stream metrics** fails, the metric's output names do not match the Destinations and bytes land under **Bytes not attributed to a Dataset**.
 
 ### The Overview Still Runs Searches After Setting Up A Schedule
 * The Overview uses a scheduled run only after it completes. **Settings, Preferences** shows the last run of each saved search and any failure.
-* If the schedule is marked out of date (for example after installing the Pack or adding Datasets), save it again.
+* If the schedule is marked out of date (for example after installing the Pack or adding Datasets, or after upgrading to a version with a new query), save it again.
+* Before 1.2.9 the App never found the scheduled runs (Cribl Search rejected its jobs request without an `offset`) and hid that error, so the Overview kept the view from the last time the Searches ran. Errors from that lookup now show on the Overview and in **Settings, Preferences**.
+
+### The Files Search Fails With "Operations That Aren't Supported Across Multiple Datasets"
+* Before 1.2.9 the files Search summarized events across all Datasets, which Cribl Search refuses when one of them is a Lakehouse Dataset. Save the schedule again in **Settings, Preferences** so the saved search uses the `.show objects` query.
 
 ### Setup Stops At "Wait for Workers"
 * Deployment is eventually consistent. Check the group in Stream, then run Setup again; completed steps are skipped.
@@ -280,7 +284,7 @@ No license has been chosen yet.
 |---|---|
 | App Name | Cribl Lake Compression Monitoring |
 | App ID | cc-cribl-lake-compression-monitoring |
-| Version | 1.2.8 |
+| Version | 1.2.9 |
 | Author | Internal Team |
 | Support Model | internal-only |
 | Support Label | Internal Only |

@@ -14,8 +14,8 @@ function formatWhen(ms: number, now: number): string {
 /** When the volume was measured, for the page header. */
 export function describeOrigin(origin: Origin, refreshedAt: number, now: number): string {
   return origin.kind === 'scheduled'
-    ? `From the scheduled Search at ${formatWhen(origin.ranAt, now)}`
-    : `Searched at ${formatWhen(refreshedAt, now)}`;
+    ? `Cached results of the scheduled Searches from ${formatWhen(origin.ranAt, now)}`
+    : `Results of the Searches run at ${formatWhen(refreshedAt, now)}`;
 }
 
 /** A view whose volume is older than this may miss recent changes, so the Overview says so. */

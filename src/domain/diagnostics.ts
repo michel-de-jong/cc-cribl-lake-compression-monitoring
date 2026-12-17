@@ -1,4 +1,5 @@
 import { HISTORY_DUPLICATE_NAMESPACE, SMALL_FILE_BYTES } from '../config.ts';
+import { formatBytes } from './format.ts';
 import { normalizeOutputId, type OutputRef } from './mapping.ts';
 
 /** Compares dotted numeric versions such as 4.20.3 or 4.21.1-abc123. Returns undefined if either is unparseable. */
@@ -78,38 +79,50 @@ export function bytesByDataset(rows: Record<string, unknown>[], index: ReadonlyM
 export type FileSizeInput = {
   datasetId: string;
   format: string | undefined;
-  /** Events and distinct files written in the last 24 hours. */
-  events: number;
+  /** Files written in the last 24 hours. */
   files: number;
+  /** Stored bytes of those files, when listed. */
+  fileBytes: number | undefined;
   /** Bytes Stream sent to the Dataset in the same 24 hours, when known. */
   streamBytes: number | undefined;
+  /** With `heldDays`, estimates the stored bytes per file when `fileBytes` is unknown. */
   storedBytes: number | undefined;
   /** Days of data the Dataset holds, when known. */
   heldDays: number | undefined;
 };
 
 export type FileSizeRow = FileSizeInput & {
-  eventsPerFile: number | undefined;
   sentBytesPerFile: number | undefined;
-  /** Average stored bytes per file, assuming the last 24 hours are typical of the held days. */
+  /** Average stored bytes per file. */
   storedBytesPerFile: number | undefined;
+  /** The stored bytes per file assume the last 24 hours are typical of the held days. */
+  storedIsEstimate: boolean;
   smallFiles: boolean;
 };
 
 export function fileSizeRow(input: FileSizeInput): FileSizeRow {
-  const { files, events, streamBytes, storedBytes, heldDays } = input;
+  const { files, fileBytes, streamBytes, storedBytes, heldDays } = input;
   const perFile = (value: number | undefined) => (value !== undefined && files > 0 ? value / files : undefined);
   const storedPerDay = storedBytes !== undefined && heldDays !== undefined && heldDays >= 1 ? storedBytes / heldDays : undefined;
   const sentBytesPerFile = perFile(streamBytes);
-  const storedBytesPerFile = perFile(storedPerDay);
+  const listedBytesPerFile = perFile(fileBytes);
+  const storedBytesPerFile = listedBytesPerFile ?? perFile(storedPerDay);
   const sizePerFile = sentBytesPerFile ?? storedBytesPerFile;
   return {
     ...input,
-    eventsPerFile: perFile(events),
     sentBytesPerFile,
     storedBytesPerFile,
+    storedIsEstimate: listedBytesPerFile === undefined && storedBytesPerFile !== undefined,
     smallFiles: sizePerFile !== undefined && sizePerFile < SMALL_FILE_BYTES,
   };
+}
+
+/** Sizes per file for messages, such as `4.4 KB sent` and `about 1.2 KB stored`. */
+export function fileSizeParts(row: FileSizeRow): string[] {
+  return [
+    row.sentBytesPerFile !== undefined && `${formatBytes(row.sentBytesPerFile)} sent`,
+    row.storedBytesPerFile !== undefined && `${row.storedIsEstimate ? 'about ' : ''}${formatBytes(row.storedBytesPerFile)} stored`,
+  ].filter((part): part is string => typeof part === 'string');
 }
 
 export type DatasetEvents = { datasetId: string; events: number; duplicateEvents: number };

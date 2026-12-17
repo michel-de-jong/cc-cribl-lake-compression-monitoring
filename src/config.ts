@@ -61,6 +61,8 @@ export const SEARCH_POLL_INTERVAL_MS = 2_000;
 export const SEARCH_TIMEOUT_MS = 5 * 60_000;
 export const SEARCH_PAGE_SIZE = 5_000;
 export const SCHEDULED_JOBS_LIMIT = 200;
+/** Pages of scheduled jobs, newest first, to look through for the App's runs in a Workspace with many scheduled Searches. */
+export const SCHEDULED_JOBS_PAGES = 5;
 
 /** Scheduled saved searches the App owns in Cribl Search. Their stored results feed the Overview without new Searches. */
 export const SCHEDULE = {

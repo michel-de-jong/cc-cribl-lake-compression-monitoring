@@ -280,11 +280,13 @@ describe('small files', () => {
       input({
         dataset: parquet,
         metrics: dailyMetrics('2026-11-09', '2026-12-08', 1_000_000),
-        fileCounts: { events: 22_951, files: 1_824, ranAt: NOW - HOUR_MS },
+        fileCounts: { files: 1_824, bytes: 300_000_000, ranAt: NOW - HOUR_MS },
       }),
     );
     assert.equal(row.files?.smallFiles, true);
     assert.equal(row.files?.sentBytesPerFile, 1_000_000 / 1_824);
+    assert.equal(row.files?.storedBytesPerFile, 300_000_000 / 1_824);
+    assert.equal(row.files?.storedIsEstimate, false);
     const kinds = row.warnings.map((w) => w.kind);
     assert.ok(kinds.includes('smallFiles'));
     assert.ok(!kinds.includes('storedExceedsRaw'));
@@ -292,7 +294,7 @@ describe('small files', () => {
   });
 
   it('keeps large files quiet', () => {
-    const row = buildRow(input({ metrics: dailyMetrics('2026-11-09', '2026-12-08', 10_000_000_000), fileCounts: { events: 1_000_000, files: 24, ranAt: NOW } }));
+    const row = buildRow(input({ metrics: dailyMetrics('2026-11-09', '2026-12-08', 10_000_000_000), fileCounts: { files: 24, bytes: undefined, ranAt: NOW } }));
     assert.equal(row.files?.smallFiles, false);
     assert.ok(!row.warnings.some((w) => w.kind === 'smallFiles'));
   });

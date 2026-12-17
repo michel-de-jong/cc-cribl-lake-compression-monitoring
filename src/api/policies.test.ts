@@ -109,7 +109,7 @@ describe('config/policies.yml', () => {
     await getVersionStatus(group);
     await commitFiles(group, 'm', ['f']);
     await runSearch({ query: 'q', earliest: '-1h', latest: 'now' });
-    await listScheduledJobs();
+    await listScheduledJobs(0);
     await listSavedSearches();
     const saved = { name: 'n', query: 'q', earliest: '-1h', latest: 'now' };
     await createSavedSearch({ id: SCHEDULE.historyId, ...saved });

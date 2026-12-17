@@ -20,7 +20,7 @@ import {
 import { METRICS_QUERY_EARLIEST, buildHistoryQuery, buildMetricsQuery } from '../domain/query.ts';
 import type { ScheduledRun } from '../domain/schedule.ts';
 import { loadDatasetAges } from './datasetAge.ts';
-import { fileCountsFromRows, loadScheduledRuns, readRunRows, readSavedFileCounts, type ScheduledRuns } from './scheduled.ts';
+import { fileCountsFromRows, loadScheduledRuns, readRunRows, readSavedFileCounts, type FilesRow, type ScheduledRuns } from './scheduled.ts';
 
 export type LoadProblem = {
   scope: string;
@@ -149,7 +149,7 @@ async function loadFileCounts(runs: ScheduledRuns | undefined, problems: LoadPro
   const filesRun = runs?.files.completed;
   const [saved, scheduled] = await Promise.all([
     settle(readSavedFileCounts(signal)),
-    filesRun ? settle(readRunRows<Parameters<typeof fileCountsFromRows>[0][number]>(filesRun.jobId, signal)) : undefined,
+    filesRun ? settle(readRunRows<FilesRow>(filesRun.jobId, signal)) : undefined,
   ]);
   if (scheduled && !scheduled.ok) problems.push(problem('Results of the scheduled files Search', scheduled.error));
   const fromRun = filesRun && scheduled?.ok ? fileCountsFromRows(scheduled.value, filesRun.ranAt) : new Map<string, FileCounts>();
@@ -171,8 +171,12 @@ export type LoadMode = { kind: 'live' } | { kind: 'scheduled'; runs: ScheduledRu
 export async function loadMonitor(mode: LoadMode, signal?: AbortSignal): Promise<MonitorData> {
   const problems: LoadProblem[] = [];
   const now = Date.now();
-  const runs = mode.kind === 'scheduled' ? mode.runs : await loadScheduledRuns(signal).catch(() => undefined);
-  const config = await loadConfig(problems, signal);
+  const [scheduled, config] = await Promise.all([
+    mode.kind === 'scheduled' ? { ok: true as const, value: mode.runs } : settle(loadScheduledRuns(signal)),
+    loadConfig(problems, signal),
+  ]);
+  if (!scheduled.ok) problems.push(problem('Scheduled saved searches (file counts)', scheduled.error));
+  const runs = scheduled.ok ? scheduled.value : undefined;
   const { datasets, index, feeds, groupsWithPack, unknownPackGroups } = config;
 
   const ageRequests = datasets

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.9
+
+- Fix: the Overview never used the scheduled results. Cribl Search rejected the App's scheduled-jobs request with HTTP 400 ("'offset' is required when 'limit' is provided"), and opening the App hid that error, so it kept the view from the last time the Searches ran. The request now sends `offset`, and pages back through up to 1,000 scheduled jobs until it finds the latest run of each of the App's saved searches. A Workspace without the App's saved searches makes no jobs request.
+- If the scheduled runs cannot be looked up, the Overview says why instead of silently keeping the saved view.
+- Refresh is now **Run Searches now**. Opening the App uses the cached results of the scheduled saved searches. The header and a line above the table say so, and that running the Searches now can take several minutes.
+- Fix: the files Search failed with "This query uses operations that aren't supported across multiple Datasets" when a Lakehouse Dataset was included. It now lists the stored files with `.show objects(...) | summarize files=count(), bytes=sum(size) by dataset`, which reads no events, so it is also much cheaper. **Save the schedule again in Settings → Preferences** to update the saved search; until then it shows as using an older query.
+- Small files use the listed stored bytes per file instead of an estimate from the Dataset's size and the days it holds. Events per file is no longer shown.
+- Diagnostics: **File sizes** runs one `.show objects` Search instead of one Search per Dataset.
+
 ## 1.2.8
 
 - Fix: Setup and Uninstall skip a group whose routing table has uncommitted changes, as documented. The check looked for `routes.yml`, but Cribl keeps the routing table in `local/cribl/pipelines/route.yml`, so it never triggered and Setup's own Route change could stay uncommitted. The check now matches exactly the group's `local/cribl/pipelines/route.yml` and `local/cribl/outputs.yml`, so pending changes in another Pack's own files no longer block Setup.

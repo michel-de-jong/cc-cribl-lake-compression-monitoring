@@ -34,12 +34,13 @@ export function runStatus(jobs: ScheduledJob[], savedId: string): RunStatus {
   return { completed, failed: failed && (!completed || failed.ranAt > completed.ranAt) ? failed : undefined };
 }
 
-/** Files and events per Dataset over the previous 24 hours, for small-file detection. */
+/**
+ * Files per Dataset written in the Search's time range and their stored bytes, for small-file detection. `.show objects` lists
+ * the stored files without reading events, and unlike `summarize` over events it accepts Lakehouse and other Datasets together.
+ */
 export function buildFilesQuery(datasetIds: readonly string[]): string {
-  return [
-    `dataset in (${datasetIds.map((id) => JSON.stringify(id)).join(', ')})`,
-    '| summarize events=count(), files=dcount(source) by dataset',
-  ].join('\n');
+  const ids = datasetIds.map((id) => (/^\w+$/.test(id) ? id : JSON.stringify(id)));
+  return [`.show objects(${ids.join(', ')})`, '| summarize files=count(), bytes=sum(size) by dataset'].join('\n');
 }
 
 export type ScheduledSearchKey = 'history' | 'pack' | 'files';

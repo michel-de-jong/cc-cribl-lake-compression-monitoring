@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { alignedWindow, bytesByDataset, bytesByOutput, compareVersions, crossCheck, eventsByDataset, fileSizeRow } from './diagnostics.ts';
+import { alignedWindow, bytesByDataset, bytesByOutput, compareVersions, crossCheck, eventsByDataset, fileSizeParts, fileSizeRow } from './diagnostics.ts';
+import { formatBytes } from './format.ts';
 import { buildOutputIndex } from './mapping.ts';
 
 describe('compareVersions', () => {
@@ -71,8 +72,8 @@ describe('fileSizeRow', () => {
   const lowVolume = {
     datasetId: 'firewall_logs',
     format: 'parquet',
-    events: 24_000,
     files: 2_000,
+    fileBytes: undefined,
     streamBytes: 9_000_000,
     storedBytes: 150_000_000,
     heldDays: 15,
@@ -80,10 +81,18 @@ describe('fileSizeRow', () => {
 
   it('flags the many small files of a low-volume Parquet Dataset', () => {
     const row = fileSizeRow(lowVolume);
-    assert.ok(Math.abs(row.eventsPerFile! - 12) < 0.01);
     assert.ok(Math.abs(row.sentBytesPerFile! - 4_500) < 1);
     assert.ok(Math.abs(row.storedBytesPerFile! - 5_000) < 1);
+    assert.equal(row.storedIsEstimate, true);
     assert.equal(row.smallFiles, true);
+    assert.deepEqual(fileSizeParts(row), [`${formatBytes(4_500)} sent`, `about ${formatBytes(5_000)} stored`]);
+  });
+
+  it('uses the listed stored bytes of the files instead of the estimate', () => {
+    const row = fileSizeRow({ ...lowVolume, fileBytes: 2_000_000 });
+    assert.equal(row.storedBytesPerFile, 1_000);
+    assert.equal(row.storedIsEstimate, false);
+    assert.deepEqual(fileSizeParts(row), [`${formatBytes(4_500)} sent`, `${formatBytes(1_000)} stored`]);
   });
 
   it('falls back to the stored size per file when Stream bytes are unknown, and does not flag large files', () => {
@@ -94,8 +103,10 @@ describe('fileSizeRow', () => {
   });
 
   it('has no sizes without files', () => {
-    const row = fileSizeRow({ ...lowVolume, files: 0 });
-    assert.equal(row.eventsPerFile, undefined);
+    const row = fileSizeRow({ ...lowVolume, files: 0, fileBytes: 0 });
+    assert.equal(row.sentBytesPerFile, undefined);
+    assert.equal(row.storedBytesPerFile, undefined);
+    assert.equal(row.storedIsEstimate, false);
     assert.equal(row.smallFiles, false);
   });
 });

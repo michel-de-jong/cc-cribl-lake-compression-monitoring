@@ -10,9 +10,12 @@ export type MonitorState = {
   source: 'snapshot' | 'fresh' | undefined;
   activity: MonitorActivity | undefined;
   error: string | undefined;
+  /** Why opening the App could not look up the scheduled runs, so it kept the saved view. */
+  scheduleProblem: string | undefined;
   /** Why the latest view could not be saved for the next visit. */
   saveProblem: string | undefined;
-  refresh: () => void;
+  /** Runs the Searches now instead of using the scheduled results. */
+  runSearches: () => void;
 };
 
 type ProviderValue = MonitorState & { ensureStarted: () => void };

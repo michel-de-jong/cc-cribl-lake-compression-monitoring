@@ -128,7 +128,7 @@ function ScheduleCard() {
     setIsSaving(true);
     try {
       await removeSchedule(state.saved);
-      Toast.success('Schedule removed. The Overview runs Searches again on Refresh.');
+      Toast.success('Schedule removed. The Overview runs Searches only when you select Run Searches now.');
     } catch (error) {
       Toast.error(`Could not remove the schedule: ${errorMessage(error)}`);
     } finally {
@@ -202,7 +202,7 @@ function ScheduleCard() {
                 </Text>
               </div>
               <Text variant="body-sm-normal" color="secondary" as="p">
-                {`A Search, daily unless you set its own cron, counts files and events over the last 24 hours of the ${environment.fedDatasets.length} Datasets that have a Stream feed, so the Overview can flag Datasets that write small files.`}
+                {`A Search, daily unless you set its own cron, lists the files the ${environment.fedDatasets.length} Datasets with a Stream feed wrote in the last 24 hours and their stored size, without reading events, so the Overview can flag Datasets that write small files.`}
               </Text>
             </div>
             {choice === 'custom' && plan && (
@@ -282,7 +282,7 @@ function ScheduleCard() {
         }
       >
         <Text as="p">
-          {`This deletes the App's saved searches (${[...(state?.saved.keys() ?? [])].join(', ')}) and their stored results. The Overview keeps the view saved on the last visit and runs Searches again on Refresh.`}
+          {`This deletes the App's saved searches (${[...(state?.saved.keys() ?? [])].join(', ')}) and their stored results. The Overview keeps the view saved on the last visit and runs Searches when you select Run Searches now.`}
         </Text>
       </Modal>
     </Card>

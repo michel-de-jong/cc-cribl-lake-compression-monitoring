@@ -10,25 +10,22 @@ import {
 } from '../config.ts';
 import { heldDays as heldDaysFor } from './age.ts';
 import { DAY_MS, parseUtcDay, startOfUtcDay } from './dates.ts';
-import { fileSizeRow, type FileSizeRow } from './diagnostics.ts';
+import { fileSizeParts, fileSizeRow, type FileSizeRow } from './diagnostics.ts';
 import { formatBytes } from './format.ts';
 import type { DatasetMetrics, OutputRef } from './mapping.ts';
 
 export type WarningKind = 'estimated' | 'missingGroups' | 'staleSize' | 'storedExceedsRaw' | 'smallFiles';
 
-/** Files and events a Dataset received over 24 hours, from the scheduled files Search or the Diagnostics check. */
-export type FileCounts = { events: number; files: number; ranAt: number };
+/** Files a Dataset wrote over 24 hours and their stored bytes, from the scheduled files Search or the Diagnostics check. */
+export type FileCounts = { files: number; bytes: number | undefined; ranAt: number };
 
 export type DatasetFiles = FileSizeRow & { ranAt: number };
 
 export function smallFilesMessage(files: DatasetFiles): string {
-  const sizes = [
-    files.sentBytesPerFile !== undefined && `${formatBytes(files.sentBytesPerFile)} sent`,
-    files.storedBytesPerFile !== undefined && `about ${formatBytes(files.storedBytesPerFile)} stored`,
-  ].filter((part): part is string => typeof part === 'string');
+  const sizes = fileSizeParts(files);
   return (
-    `Small files: ${Math.round(files.files).toLocaleString('en-US')} files per day, about ${Math.round(files.eventsPerFile ?? 0).toLocaleString('en-US')} events` +
-    `${sizes.length > 0 ? ` and ${sizes.join(' / ')}` : ''} per file (under ${formatBytes(SMALL_FILE_BYTES)}). Per-file overhead lowers the ratio. ` +
+    `Small files: ${Math.round(files.files).toLocaleString('en-US')} files per day` +
+    `${sizes.length > 0 ? ` with ${sizes.join(' / ')} per file` : ''} (under ${formatBytes(SMALL_FILE_BYTES)}). Per-file overhead lowers the ratio. ` +
     `On its Cribl Lake Destination, set Max file open time to ${SMALL_FILE_ADVICE.maxFileOpenTimeSec} seconds and Max file idle time to ` +
     `${SMALL_FILE_ADVICE.maxFileIdleTimeSec} seconds to write fewer, larger files.`
   );
@@ -297,8 +294,8 @@ function filesFor(counts: FileCounts, dataset: LakeDataset, metrics: DatasetMetr
     ...fileSizeRow({
       datasetId: dataset.id,
       format: dataset.format,
-      events: counts.events,
       files: counts.files,
+      fileBytes: counts.bytes,
       streamBytes: lastFullDayBytes(metrics, now),
       storedBytes: dataset.metrics?.currentSizeBytes,
       heldDays: held,

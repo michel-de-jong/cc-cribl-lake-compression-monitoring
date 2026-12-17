@@ -82,9 +82,11 @@ function FilesCard({ row }: { row: DatasetRow }) {
             <Facts
               items={[
                 ['Files per day', Math.round(files.files).toLocaleString('en-US')],
-                ['Events per file', files.eventsPerFile === undefined ? EMPTY_CELL_PLACEHOLDER : Math.round(files.eventsPerFile).toLocaleString('en-US')],
                 ['Sent per file', files.sentBytesPerFile === undefined ? EMPTY_CELL_PLACEHOLDER : formatBytes(files.sentBytesPerFile)],
-                ['Stored per file (average)', files.storedBytesPerFile === undefined ? EMPTY_CELL_PLACEHOLDER : formatBytes(files.storedBytesPerFile)],
+                [
+                  files.storedIsEstimate ? 'Stored per file (estimate)' : 'Stored per file (average)',
+                  files.storedBytesPerFile === undefined ? EMPTY_CELL_PLACEHOLDER : formatBytes(files.storedBytesPerFile),
+                ],
               ]}
             />
             {files.smallFiles ? (

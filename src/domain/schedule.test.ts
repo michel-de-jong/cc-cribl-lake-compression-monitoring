@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SavedSearch } from '../api/savedSearch.ts';
-import { SCHEDULE } from '../config.ts';
-import { applySchedule, fileCountsFromRows } from '../data/scheduled.ts';
+import { SCHEDULE, SCHEDULED_JOBS_LIMIT, SCHEDULED_JOBS_PAGES } from '../config.ts';
+import { applySchedule, fileCountsFromRows, loadScheduledRuns } from '../data/scheduled.ts';
 import { fitSnapshot, initialLoad } from '../data/snapshot.ts';
 import type { MonitorData } from '../data/monitor.ts';
 import { isOutdated } from './freshness.ts';
@@ -61,8 +61,11 @@ describe('runStatus', () => {
 });
 
 describe('saved searches', () => {
-  it('quotes every Dataset in the files query', () => {
-    assert.equal(buildFilesQuery(['a', 'b"c']), 'dataset in ("a", "b\\"c")\n| summarize events=count(), files=dcount(source) by dataset');
+  it('lists the files of every Dataset in one command, quoting only IDs that need it', () => {
+    assert.equal(
+      buildFilesQuery(['pulse_metrics', 'web_logs', 'odd-id']),
+      '.show objects(pulse_metrics, web_logs, "odd-id")\n| summarize files=count(), bytes=sum(size) by dataset',
+    );
   });
 
   it('plans the history Search always, the Pack Search with the Pack, and the files Search with Datasets', () => {
@@ -140,16 +143,23 @@ describe('saved searches', () => {
 });
 
 describe('file counts from the scheduled files Search', () => {
-  it('keeps rows with a Dataset and numeric counts', () => {
+  it('keeps rows with a Dataset and a file count, and bytes when the row has them', () => {
     const counts = fileCountsFromRows(
       [
-        { dataset: 'a', events: '10', files: 2 },
-        { dataset: 'b', events: 'x', files: 1 },
-        { events: 1, files: 1 },
+        { dataset: 'a', files: '2', bytes: 3_000 },
+        { dataset: 'old_query', files: 4 },
+        { dataset: 'b', files: 'x', bytes: 1 },
+        { files: 1, bytes: 1 },
       ],
       T,
     );
-    assert.deepEqual([...counts], [['a', { events: 10, files: 2, ranAt: T }]]);
+    assert.deepEqual(
+      [...counts],
+      [
+        ['a', { files: 2, bytes: 3_000, ranAt: T }],
+        ['old_query', { files: 4, bytes: undefined, ranAt: T }],
+      ],
+    );
   });
 });
 
@@ -236,5 +246,59 @@ describe('applySchedule', () => {
     }
     const saved = '/m/default_search/search/saved';
     assert.deepEqual(calls, [`PATCH ${saved}/${SCHEDULE.historyId}`, `POST ${saved}`, `DELETE ${saved}/${SCHEDULE.packId}`]);
+  });
+});
+
+describe('loadScheduledRuns', () => {
+  const savedPath = '/m/default_search/search/saved';
+  const jobsPath = '/m/default_search/search/jobs';
+  const filler = (offset: number) =>
+    Array.from({ length: SCHEDULED_JOBS_LIMIT }, (_, i) => ({ id: `someone_else.${offset + i}`, status: 'completed', timeCreated: T - offset - i }));
+
+  async function withFakeFetch(savedIds: string[], pages: (offset: number) => object[]) {
+    const requests: URL[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = new URL(String(input), 'http://app.invalid');
+      requests.push(url);
+      const path = url.pathname.replace(/^\/api\/v1/, '');
+      if (path === savedPath) return Response.json({ items: savedIds.map((id) => ({ id, name: id, query: 'q', earliest: '-1h', latest: 'now' })) });
+      if (path === jobsPath) return Response.json({ items: pages(Number(url.searchParams.get('offset'))) });
+      return new Response('{}', { status: 404 });
+    }) as typeof fetch;
+    try {
+      return { runs: await loadScheduledRuns(), jobRequests: requests.filter((url) => url.pathname.endsWith(jobsPath)) };
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  }
+
+  it('sends offset with limit and pages back until every saved search has a completed run', async () => {
+    const { runs, jobRequests } = await withFakeFetch([SCHEDULE.historyId, SCHEDULE.filesId], (offset) =>
+      offset === 0
+        ? [{ id: `${SCHEDULE.historyId}.1`, status: 'completed', timeCreated: T }, ...filler(offset).slice(1)]
+        : [{ id: `${SCHEDULE.filesId}.1`, status: 'failed', timeCreated: T - offset }, ...filler(offset).slice(1)],
+    );
+    assert.deepEqual(
+      jobRequests.map((url) => [url.searchParams.get('limit'), url.searchParams.get('offset'), url.searchParams.get('sortDir')]),
+      Array.from({ length: SCHEDULED_JOBS_PAGES }, (_, page) => [String(SCHEDULED_JOBS_LIMIT), String(page * SCHEDULED_JOBS_LIMIT), 'desc']),
+    );
+    assert.equal(runs.history.completed?.ranAt, T);
+    assert.equal(runs.files.completed, undefined);
+    assert.equal(runs.files.failed?.status, 'failed');
+  });
+
+  it('stops at the first page that finds every saved search, or at the end of the list', async () => {
+    const found = await withFakeFetch([SCHEDULE.historyId], () => [{ id: `${SCHEDULE.historyId}.1`, status: 'completed', timeCreated: T }, ...filler(0)]);
+    assert.equal(found.jobRequests.length, 1);
+    const short = await withFakeFetch([SCHEDULE.historyId, SCHEDULE.packId], () => [{ id: `${SCHEDULE.historyId}.1`, status: 'completed', timeCreated: T }]);
+    assert.equal(short.jobRequests.length, 1);
+    assert.equal(short.runs.pack.completed, undefined);
+  });
+
+  it('lists no jobs when the App has no saved searches', async () => {
+    const { runs, jobRequests } = await withFakeFetch(['someone_elses_search'], filler);
+    assert.equal(jobRequests.length, 0);
+    assert.equal(runs.history.completed, undefined);
   });
 });

@@ -76,10 +76,11 @@ export type ScheduledJob = {
   completionInfo?: unknown;
 };
 
-export async function listScheduledJobs(signal?: AbortSignal): Promise<ScheduledJob[]> {
+/** One page of scheduled jobs, newest first. Cribl Search rejects `limit` without `offset`. */
+export async function listScheduledJobs(offset: number, signal?: AbortSignal): Promise<ScheduledJob[]> {
   const response = await requestJson<{ items?: ScheduledJob[] }>(
     'GET',
-    `${jobsPath}?type=scheduled&limit=${SCHEDULED_JOBS_LIMIT}&sortExp=timeCreated&sortDir=desc`,
+    `${jobsPath}?type=scheduled&limit=${SCHEDULED_JOBS_LIMIT}&offset=${offset}&sortExp=timeCreated&sortDir=desc`,
     undefined,
     signal,
   );
