@@ -16,14 +16,19 @@ export type RunStatus = {
   failed: (ScheduledRun & { status: string; detail: string | undefined }) | undefined;
 };
 
-const belongsTo = (job: ScheduledJob, savedId: string) =>
-  job.correlationId === savedId || (typeof job.id === 'string' && job.id.startsWith(`${savedId}.`));
+/**
+ * Scheduled runs carry the saved search ID as their `correlationId` and at the start of their job ID. How a Search Pack qualifies
+ * that ID is not documented, so the ID matches as a whole word anywhere in either. Saved search IDs are letters and underscores.
+ */
+const savedIdPattern = (savedId: string) => new RegExp(`(^|[^\\w-])${savedId}([^\\w-]|$)`);
 
 export function runStatus(jobs: ScheduledJob[], savedId: string): RunStatus {
+  const pattern = savedIdPattern(savedId);
+  const belongsTo = (job: ScheduledJob) => [job.correlationId, job.id].some((value) => typeof value === 'string' && pattern.test(value));
   let completed: ScheduledRun | undefined;
   let latest: (ScheduledRun & { status: string; detail: string | undefined }) | undefined;
   for (const job of jobs) {
-    if (typeof job.id !== 'string' || !belongsTo(job, savedId)) continue;
+    if (typeof job.id !== 'string' || !belongsTo(job)) continue;
     const ranAt = eventTimeToMs(job.timeCompleted) ?? eventTimeToMs(job.timeCreated);
     if (ranAt === undefined) continue;
     const status = typeof job.status === 'string' ? job.status : 'unknown';
@@ -138,8 +143,11 @@ export function frequentVolumeSearches(plan: SchedulePlan): ScheduledSearchKey[]
 
 export const OWNED_SAVED_IDS: readonly string[] = [SCHEDULE.historyId, SCHEDULE.packId, SCHEDULE.filesId];
 
-/** Why the saved searches no longer match what the App would save now; empty when they match or none exist. */
-export function scheduleDrift(saved: ReadonlyMap<string, SavedSearch>, plan: SchedulePlan): string[] {
+/**
+ * Why the saved searches no longer match what the App would save now; empty when they match or none exist. `outsidePack` holds the
+ * IDs of saved searches that are not in the App's Search Pack yet.
+ */
+export function scheduleDrift(saved: ReadonlyMap<string, SavedSearch>, plan: SchedulePlan, outsidePack: ReadonlySet<string> = new Set()): string[] {
   if (saved.size === 0) return [];
   const planned = plannedSearches(plan);
   const reasons: string[] = [];
@@ -153,6 +161,10 @@ export function scheduleDrift(saved: ReadonlyMap<string, SavedSearch>, plan: Sch
   }
   for (const [id, current] of saved) {
     if (!planned.some((search) => search.id === id)) reasons.push(`${current.name} is no longer needed.`);
+  }
+  if (outsidePack.size > 0) {
+    const names = [...outsidePack].map((id) => saved.get(id)?.name ?? id);
+    reasons.push(`${names.join(', ')} ${names.length === 1 ? 'is' : 'are'} not in the App's Search Pack yet.`);
   }
   return reasons;
 }

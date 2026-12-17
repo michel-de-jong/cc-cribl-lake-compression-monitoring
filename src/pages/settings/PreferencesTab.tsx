@@ -1,7 +1,7 @@
 import { Alert, Button, Card, Modal, NumberField, Radio, RadioGroup, SelectField, Spinner, Switch, Text, TextField, Toast } from '@capra/core';
 import { useCallback, useEffect, useState } from 'react';
 import { errorMessage } from '../../api/http';
-import { CREDIT_RATE_PRESETS, SCHEDULE, SCHEDULE_INTERVALS } from '../../config';
+import { CREDIT_RATE_PRESETS, SCHEDULE, SCHEDULE_INTERVALS, SEARCH_PACK } from '../../config';
 import { usePreferences } from '../../data/preferencesState';
 import { applySchedule, loadScheduleState, removeSchedule, type ScheduleState } from '../../data/scheduled';
 import { createContext } from '../../diagnostics/checks';
@@ -102,18 +102,24 @@ function ScheduleCard() {
           filesDatasets: state.saved.has(SCHEDULE.filesId) ? environment.fedDatasets : [],
         }
       : undefined;
-  const drift = state && savedPlan ? scheduleDrift(state.saved, savedPlan) : [];
+  const drift = state && savedPlan ? scheduleDrift(state.saved, savedPlan, state.outsidePack) : [];
   const load = plan ? scheduleLoad(plan) : undefined;
   const frequent = plan ? frequentVolumeSearches(plan) : [];
   const isSetUp = (state?.saved.size ?? 0) > 0;
+  const moving = (state?.outsidePack.size ?? 0) > 0;
+  const outsideIds = [...(state?.outsidePack ?? [])].join(', ');
 
   const save = async () => {
     if (!state || !plan) return;
     setConfirm(undefined);
     setIsSaving(true);
     try {
-      await applySchedule(plan, state.saved);
-      Toast.success('Schedule saved. The Overview uses the results after the first run.');
+      const result = await applySchedule(plan, state);
+      if (result.packProblem === undefined) {
+        Toast.success(`Schedule saved in the Search Pack ${SEARCH_PACK.id}. The Overview uses the results after the first run.`);
+      } else {
+        Toast.warning(`Schedule saved outside a Search Pack, because Cribl Search refused the Search Pack ${SEARCH_PACK.id}: ${result.packProblem}`);
+      }
     } catch (error) {
       Toast.error(`Could not save the schedule: ${errorMessage(error)}`);
     } finally {
@@ -127,7 +133,7 @@ function ScheduleCard() {
     setConfirm(undefined);
     setIsSaving(true);
     try {
-      await removeSchedule(state.saved);
+      await removeSchedule(state);
       Toast.success('Schedule removed. The Overview runs Searches only when you select Run Searches now.');
     } catch (error) {
       Toast.error(`Could not remove the schedule: ${errorMessage(error)}`);
@@ -142,8 +148,8 @@ function ScheduleCard() {
       <Card.Header>
         <Card.Title>Scheduled refresh</Card.Title>
         <Card.Description>
-          Saved searches in Cribl Search measure the volume on a schedule. Opening the App then reads their stored results instead of
-          running Searches, and shows the view saved on the last visit right away.
+          Saved searches in the App&apos;s Cribl Search Pack measure the volume on a schedule. Opening the App then reads their stored
+          results instead of running Searches, and shows the view saved on the last visit right away.
         </Card.Description>
       </Card.Header>
       <Card.Content>
@@ -156,6 +162,13 @@ function ScheduleCard() {
         ) : (
           <div className="stack">
             {isSetUp && (
+              <Text variant="body-sm-normal" color="secondary" as="p">
+                {state.inPack.size > 0
+                  ? `In Cribl Search, these saved searches are in the Pack ${SEARCH_PACK.id} (Packs, a Preview feature).`
+                  : 'These saved searches are outside a Search Pack.'}
+              </Text>
+            )}
+            {isSetUp && (
               <ul className="plain-list stack">
                 {[...state.saved.values()].map((entry) => (
                   <li key={entry.id} className="metric-body">
@@ -163,7 +176,7 @@ function ScheduleCard() {
                       {entry.name}
                     </Text>
                     <Text variant="body-sm-normal" color="secondary" as="p">
-                      {`${entry.id} · cron ${entry.schedule?.cronSchedule ?? 'none'} (UTC) · ${state.runsError ? `Runs unavailable: ${state.runsError}` : describeRun(runFor(state, entry.id))}`}
+                      {`${entry.id}${state.inPack.has(entry.id) ? '' : ' (outside the Pack)'} · cron ${entry.schedule?.cronSchedule ?? 'none'} (UTC) · ${state.runsError ? `Runs unavailable: ${state.runsError}` : describeRun(runFor(state, entry.id))}`}
                     </Text>
                   </li>
                 ))}
@@ -235,7 +248,7 @@ function ScheduleCard() {
               <Button variant="primary" onClick={() => setConfirm('save')} pending={isSaving} disabled={!load}>
                 {isSetUp ? 'Save schedule' : 'Set up schedule'}
               </Button>
-              {isSetUp && (
+              {(isSetUp || state.packInstalled) && (
                 <Button variant="secondary" appearance="danger" onClick={() => setConfirm('remove')} disabled={isSaving}>
                   Remove schedule
                 </Button>
@@ -247,15 +260,20 @@ function ScheduleCard() {
       <Modal
         isOpen={confirm === 'save'}
         onIsOpenChange={(open) => !open && setConfirm(undefined)}
-        title={isSetUp ? 'Update the scheduled Searches?' : 'Create scheduled Searches?'}
-        confirmButtonText={isSetUp ? 'Save schedule' : 'Create'}
+        title={moving ? 'Move the scheduled Searches into a Search Pack?' : isSetUp ? 'Update the scheduled Searches?' : 'Create scheduled Searches?'}
+        confirmButtonText={moving ? 'Move and save' : isSetUp ? 'Save schedule' : 'Create'}
         cancelButtonText="Cancel"
         onConfirm={() => void save()}
       >
         <div className="stack">
           <Text as="p">
-            {`This saves ${plan ? plannedSearches(plan).length : 0} scheduled searches in Cribl Search, ${load ? `${load.everyDay ? 'about' : 'up to'} ${load.runsPerDay} runs a day` : 'on the crons below'}. They run as you, read stored data, use Search capacity, and keep their last ${SCHEDULE.keepLastN} results. They change nothing else.`}
+            {`This saves ${plan ? plannedSearches(plan).length : 0} scheduled searches in the Cribl Search Pack ${SEARCH_PACK.id}${state?.packInstalled ? '' : ', which it creates first'}, ${load ? `${load.everyDay ? 'about' : 'up to'} ${load.runsPerDay} runs a day` : 'on the crons below'}. They run as you, read stored data, use Search capacity, and keep their last ${SCHEDULE.keepLastN} results. They change nothing else.`}
           </Text>
+          {moving && (
+            <Text as="p">
+              {`The App's saved searches outside the Pack (${outsideIds}) move into it with the same IDs; any the schedule no longer needs are deleted. Packs are a Preview feature in Cribl Search: if Cribl refuses the Pack or the move, the saved searches stay outside it.`}
+            </Text>
+          )}
           <ul className="numbered-list">
             {plan &&
               plannedSearches(plan).map((search) => (
@@ -282,7 +300,7 @@ function ScheduleCard() {
         }
       >
         <Text as="p">
-          {`This deletes the App's saved searches (${[...(state?.saved.keys() ?? [])].join(', ')}) and their stored results. The Overview keeps the view saved on the last visit and runs Searches when you select Run Searches now.`}
+          {`This deletes the App's saved searches (${[...(state?.saved.keys() ?? [])].join(', ') || 'none'}) and their stored results${state?.packInstalled ? `, then the Search Pack ${SEARCH_PACK.id}` : ''}. The Overview keeps the view saved on the last visit and runs Searches when you select Run Searches now.`}
         </Text>
       </Modal>
     </Card>

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { SavedSearch } from '../api/savedSearch.ts';
-import { SCHEDULE, SCHEDULED_JOBS_LIMIT, SCHEDULED_JOBS_PAGES } from '../config.ts';
-import { applySchedule, fileCountsFromRows, loadScheduledRuns } from '../data/scheduled.ts';
+import { SCHEDULE, SCHEDULED_JOBS_LIMIT, SCHEDULED_JOBS_PAGES, SEARCH_PACK } from '../config.ts';
+import { applySchedule, fileCountsFromRows, loadScheduledRuns, removeSchedule, type ScheduleState } from '../data/scheduled.ts';
 import { fitSnapshot, initialLoad } from '../data/snapshot.ts';
 import type { MonitorData } from '../data/monitor.ts';
 import { isOutdated } from './freshness.ts';
@@ -52,6 +52,14 @@ describe('runStatus', () => {
     const status = runStatus(jobs, SCHEDULE.historyId);
     assert.equal(status.completed?.ranAt, T - HOUR_MS);
     assert.equal(status.failed, undefined);
+  });
+
+  it('matches runs of a saved search in a Search Pack, whose IDs may carry the Pack ID', () => {
+    for (const extra of [{ correlationId: `${SEARCH_PACK.id}.${SCHEDULE.filesId}` }, { correlationId: `${SEARCH_PACK.id}:${SCHEDULE.filesId}` }, {}]) {
+      const id = 'correlationId' in extra ? 'job-1' : `${SEARCH_PACK.id}.${SCHEDULE.filesId}.1.a`;
+      assert.equal(runStatus([job(id, 'completed', T, extra)], SCHEDULE.filesId).completed?.ranAt, T);
+    }
+    assert.equal(runStatus([job('job-2', 'completed', T, { correlationId: `${SCHEDULE.filesId}_old` })], SCHEDULE.filesId).completed, undefined);
   });
 
   it('accepts epoch seconds', () => {
@@ -139,6 +147,9 @@ describe('saved searches', () => {
     const withoutPack = new Map(current);
     withoutPack.delete(SCHEDULE.packId);
     assert.match(scheduleDrift(withoutPack, plan)[0], /missing/);
+    assert.deepEqual(scheduleDrift(current, plan, new Set([SCHEDULE.historyId])), [
+      `${SCHEDULED_SEARCHES.history.name} is not in the App's Search Pack yet.`,
+    ]);
   });
 });
 
@@ -228,53 +239,34 @@ describe('snapshot size', () => {
   });
 });
 
-describe('applySchedule', () => {
-  it('updates saved searches that exist, creates missing ones, and deletes the ones the plan dropped', async () => {
-    const calls: string[] = [];
-    const realFetch = globalThis.fetch;
-    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      calls.push(`${init?.method ?? 'GET'} ${new URL(String(input), 'http://app.invalid').pathname.replace(/^\/api\/v1/, '')}`);
-      return new Response('{}', { status: 200 });
-    }) as typeof fetch;
-    try {
-      const existing = new Map<string, SavedSearch>(
-        plannedSearches({ crons: presetCrons('daily'), includePack: true, filesDatasets: [] }).map((search) => [search.id, search]),
-      );
-      await applySchedule({ crons: presetCrons('hourly'), includePack: false, filesDatasets: ['a'] }, existing);
-    } finally {
-      globalThis.fetch = realFetch;
-    }
-    const saved = '/m/default_search/search/saved';
-    assert.deepEqual(calls, [`PATCH ${saved}/${SCHEDULE.historyId}`, `POST ${saved}`, `DELETE ${saved}/${SCHEDULE.packId}`]);
-  });
-});
-
 describe('loadScheduledRuns', () => {
-  const savedPath = '/m/default_search/search/saved';
-  const jobsPath = '/m/default_search/search/jobs';
+  const searchPath = '/m/default_search';
   const filler = (offset: number) =>
     Array.from({ length: SCHEDULED_JOBS_LIMIT }, (_, i) => ({ id: `someone_else.${offset + i}`, status: 'completed', timeCreated: T - offset - i }));
+  const savedList = (ids: string[]) => Response.json({ items: ids.map((id) => ({ id, name: id, query: 'q', earliest: '-1h', latest: 'now' })) });
 
-  async function withFakeFetch(savedIds: string[], pages: (offset: number) => object[]) {
+  async function withFakeFetch(saved: { inPack?: string[]; outside?: string[] }, pages: (offset: number) => object[]) {
     const requests: URL[] = [];
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async (input: string | URL | Request) => {
       const url = new URL(String(input), 'http://app.invalid');
       requests.push(url);
       const path = url.pathname.replace(/^\/api\/v1/, '');
-      if (path === savedPath) return Response.json({ items: savedIds.map((id) => ({ id, name: id, query: 'q', earliest: '-1h', latest: 'now' })) });
-      if (path === jobsPath) return Response.json({ items: pages(Number(url.searchParams.get('offset'))) });
+      if (path === `${searchPath}/packs`) return Response.json({ items: saved.inPack ? [{ id: SEARCH_PACK.id }] : [] });
+      if (path === `${searchPath}/p/${SEARCH_PACK.id}/search/saved`) return savedList(saved.inPack ?? []);
+      if (path === `${searchPath}/search/saved`) return savedList(saved.outside ?? []);
+      if (path === `${searchPath}/search/jobs`) return Response.json({ items: pages(Number(url.searchParams.get('offset'))) });
       return new Response('{}', { status: 404 });
     }) as typeof fetch;
     try {
-      return { runs: await loadScheduledRuns(), jobRequests: requests.filter((url) => url.pathname.endsWith(jobsPath)) };
+      return { runs: await loadScheduledRuns(), jobRequests: requests.filter((url) => url.pathname.endsWith('/search/jobs')) };
     } finally {
       globalThis.fetch = realFetch;
     }
   }
 
   it('sends offset with limit and pages back until every saved search has a completed run', async () => {
-    const { runs, jobRequests } = await withFakeFetch([SCHEDULE.historyId, SCHEDULE.filesId], (offset) =>
+    const { runs, jobRequests } = await withFakeFetch({ inPack: [SCHEDULE.historyId, SCHEDULE.filesId] }, (offset) =>
       offset === 0
         ? [{ id: `${SCHEDULE.historyId}.1`, status: 'completed', timeCreated: T }, ...filler(offset).slice(1)]
         : [{ id: `${SCHEDULE.filesId}.1`, status: 'failed', timeCreated: T - offset }, ...filler(offset).slice(1)],
@@ -288,17 +280,128 @@ describe('loadScheduledRuns', () => {
     assert.equal(runs.files.failed?.status, 'failed');
   });
 
-  it('stops at the first page that finds every saved search, or at the end of the list', async () => {
-    const found = await withFakeFetch([SCHEDULE.historyId], () => [{ id: `${SCHEDULE.historyId}.1`, status: 'completed', timeCreated: T }, ...filler(0)]);
+  it('stops at the first page that finds every saved search, in the Pack or outside it, or at the end of the list', async () => {
+    const found = await withFakeFetch({ outside: [SCHEDULE.historyId] }, () => [{ id: `${SCHEDULE.historyId}.1`, status: 'completed', timeCreated: T }, ...filler(0)]);
     assert.equal(found.jobRequests.length, 1);
-    const short = await withFakeFetch([SCHEDULE.historyId, SCHEDULE.packId], () => [{ id: `${SCHEDULE.historyId}.1`, status: 'completed', timeCreated: T }]);
+    const short = await withFakeFetch({ inPack: [SCHEDULE.historyId], outside: [SCHEDULE.packId] }, () => [
+      { id: `${SCHEDULE.historyId}.1`, status: 'completed', timeCreated: T },
+    ]);
     assert.equal(short.jobRequests.length, 1);
     assert.equal(short.runs.pack.completed, undefined);
   });
 
-  it('lists no jobs when the App has no saved searches', async () => {
-    const { runs, jobRequests } = await withFakeFetch(['someone_elses_search'], filler);
-    assert.equal(jobRequests.length, 0);
-    assert.equal(runs.history.completed, undefined);
+  it("reads one page when none of the App's saved searches is visible", async () => {
+    const { runs, jobRequests } = await withFakeFetch({ outside: ['someone_elses_search'] }, (offset) => [
+      { id: `${SCHEDULE.historyId}.1`, status: 'completed', timeCreated: T },
+      ...filler(offset),
+    ]);
+    assert.equal(jobRequests.length, 1);
+    assert.equal(runs.history.completed?.ranAt, T);
+  });
+});
+
+describe('applySchedule and removeSchedule', () => {
+  const saved = '/m/default_search/search/saved';
+  const inPack = `/m/default_search/p/${SEARCH_PACK.id}/search/saved`;
+  const state = (overrides: Partial<ScheduleState>): ScheduleState => ({
+    saved: new Map(),
+    packInstalled: false,
+    inPack: new Set(),
+    outsidePack: new Set(),
+    runs: undefined,
+    runsError: undefined,
+    ...overrides,
+  });
+
+  async function recording<T>(action: () => Promise<T>, fail: (call: string) => boolean = () => false) {
+    const calls: string[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const call = `${init?.method ?? 'GET'} ${new URL(String(input), 'http://app.invalid').pathname.replace(/^\/api\/v1/, '')}`;
+      calls.push(call);
+      return fail(call) ? Response.json({ message: 'Packs are not available' }, { status: 500 }) : new Response('{}', { status: 200 });
+    }) as typeof fetch;
+    try {
+      return { result: await action(), calls };
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  }
+
+  const plan = { crons: presetCrons('hourly'), includePack: false, filesDatasets: ['a'] };
+
+  it('moves the planned saved searches into a new Search Pack, and deletes the unplanned ones outside it only after that', async () => {
+    const { result, calls } = await recording(() => applySchedule(plan, state({ outsidePack: new Set([SCHEDULE.historyId, SCHEDULE.packId]) })));
+    assert.deepEqual(result, { inPack: true, packProblem: undefined });
+    assert.deepEqual(calls, [
+      'POST /m/default_search/packs',
+      `PUT ${saved}/${SCHEDULE.historyId}/move`,
+      `PATCH ${inPack}/${SCHEDULE.historyId}`,
+      `POST ${inPack}`,
+      `DELETE ${saved}/${SCHEDULE.packId}`,
+    ]);
+  });
+
+  it('moves into the Search Pack with a Pack context', async () => {
+    let body: unknown;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      if (init?.method === 'PUT') body = JSON.parse(String(init.body));
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch;
+    try {
+      await applySchedule(plan, state({ packInstalled: true, outsidePack: new Set([SCHEDULE.historyId]) }));
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    assert.deepEqual(body, { context: { id: SEARCH_PACK.id, type: 'pack' } });
+  });
+
+  it('deletes a saved search outside the Pack that the Pack already holds, after updating the one in the Pack', async () => {
+    const { calls } = await recording(() =>
+      applySchedule(plan, state({ packInstalled: true, inPack: new Set([SCHEDULE.historyId]), outsidePack: new Set([SCHEDULE.historyId]) })),
+    );
+    assert.deepEqual(calls, [`PATCH ${inPack}/${SCHEDULE.historyId}`, `POST ${inPack}`, `DELETE ${saved}/${SCHEDULE.historyId}`]);
+  });
+
+  it('updates the saved searches in the Pack, creates missing ones, and deletes the ones the plan dropped', async () => {
+    const { calls } = await recording(() => applySchedule(plan, state({ packInstalled: true, inPack: new Set([SCHEDULE.historyId, SCHEDULE.packId]) })));
+    assert.deepEqual(calls, [`PATCH ${inPack}/${SCHEDULE.historyId}`, `POST ${inPack}`, `DELETE ${inPack}/${SCHEDULE.packId}`]);
+  });
+
+  it('keeps the saved searches outside a Pack when Cribl refuses to create it', async () => {
+    const { result, calls } = await recording(
+      () => applySchedule(plan, state({ outsidePack: new Set([SCHEDULE.historyId, SCHEDULE.packId]) })),
+      (call) => call === 'POST /m/default_search/packs',
+    );
+    assert.equal(result.inPack, false);
+    assert.match(result.packProblem ?? '', /Packs are not available/);
+    assert.deepEqual(calls, ['POST /m/default_search/packs', `PATCH ${saved}/${SCHEDULE.historyId}`, `POST ${saved}`, `DELETE ${saved}/${SCHEDULE.packId}`]);
+  });
+
+  it('keeps the saved searches outside a Pack when Cribl refuses the first move', async () => {
+    const { result, calls } = await recording(
+      () => applySchedule(plan, state({ packInstalled: true, outsidePack: new Set([SCHEDULE.historyId, SCHEDULE.filesId]) })),
+      (call) => call.endsWith('/move'),
+    );
+    assert.equal(result.inPack, false);
+    assert.deepEqual(calls, [`PUT ${saved}/${SCHEDULE.historyId}/move`, `PATCH ${saved}/${SCHEDULE.historyId}`, `PATCH ${saved}/${SCHEDULE.filesId}`]);
+  });
+
+  it('reports a failed move once the Pack holds saved searches, instead of saving outside it', async () => {
+    await assert.rejects(
+      recording(
+        () => applySchedule(plan, state({ packInstalled: true, inPack: new Set([SCHEDULE.historyId]), outsidePack: new Set([SCHEDULE.filesId]) })),
+        (call) => call.endsWith('/move'),
+      ),
+      /Packs are not available/,
+    );
+  });
+
+  it('removes the saved searches in the Pack and outside it, then the Pack', async () => {
+    const { calls } = await recording(() =>
+      removeSchedule(state({ packInstalled: true, inPack: new Set([SCHEDULE.historyId]), outsidePack: new Set([SCHEDULE.filesId]) })),
+    );
+    assert.deepEqual(calls, [`DELETE ${inPack}/${SCHEDULE.historyId}`, `DELETE ${saved}/${SCHEDULE.filesId}`, `DELETE /m/default_search/packs/${SEARCH_PACK.id}`]);
   });
 });

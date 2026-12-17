@@ -25,3 +25,15 @@ Confirm in a live Workspace after setting up a schedule in Settings → Preferen
 3. **Jobs list matching.** Failed before matching: `GET /search/jobs?type=scheduled&limit=200` returns HTTP 400 "missing 'offset' parameter, 'offset' is required when 'limit' is provided", which the Overview hid. Since 1.2.9 the request sends `offset` and pages back up to 1,000 jobs. Still to confirm: Preferences shows the last scheduled run of each saved search, matched by `correlationId` (the saved search ID, per the OpenAPI `SearchJob` schema) or a job ID that starts with `<saved search id>.`.
 
 Result: items 1 and 3 failed in 1.2.8 and are fixed in 1.2.9; items 2 and 3 matching still to confirm.
+
+## VERIFY-11: Saved searches in a Search Pack (1.2.10)
+
+Search Packs are a Preview feature, and the OpenAPI spec documents saved searches with a `schedule` under `/m/default_search/p/{pack}/search/saved` without saying how scheduling behaves inside a Pack. Confirm in a live Workspace after saving the schedule in Settings → Preferences:
+
+1. **Pack creation.** `POST /m/default_search/packs` with an ID and no `source` creates the empty Pack `cc-lake-compression-searches`. If Cribl refuses, the App keeps the saved searches outside a Pack and shows the reason in a warning toast.
+2. **Move.** `PUT /search/saved/{id}/move` with `{ context: { id: 'cc-lake-compression-searches', type: 'pack' } }` moves each saved search from before 1.2.10 into the Pack, keeping its ID and schedule. If the first move fails, the App keeps them outside and says why.
+3. **Scheduled runs inside the Pack.** The saved searches in the Pack run on their cron. Check Cribl Search, Packs, `cc-lake-compression-searches`, and the job list.
+4. **Job matching.** Preferences shows the last run of each saved search in the Pack. The App matches the saved search ID as a whole word in `correlationId` or the job ID, so `<id>`, `<pack>.<id>`, `<pack>:<id>`, and `<id>.<run>` all match. If none of these hold, record the actual `correlationId` and job ID format here.
+5. **Results for every App user.** Another App user's Overview says "Cached results of the scheduled Searches" (as VERIFY-10 item 2, now for Pack runs).
+
+Result: not yet run.

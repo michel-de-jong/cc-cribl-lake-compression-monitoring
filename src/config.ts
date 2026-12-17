@@ -64,6 +64,15 @@ export const SCHEDULED_JOBS_LIMIT = 200;
 /** Pages of scheduled jobs, newest first, to look through for the App's runs in a Workspace with many scheduled Searches. */
 export const SCHEDULED_JOBS_PAGES = 5;
 
+/** Cribl Search Pack that holds the App's scheduled saved searches. Packs are a Preview feature in Cribl Search. */
+export const SEARCH_PACK = {
+  id: 'cc-lake-compression-searches',
+  version: '1.0.0',
+  displayName: 'Cribl Lake Compression Monitoring searches',
+  description: 'Scheduled saved searches of the Cribl Lake Compression Monitoring App. Their stored results feed the App Overview.',
+  author: 'Cribl Lake Compression Monitoring App',
+} as const;
+
 /** Scheduled saved searches the App owns in Cribl Search. Their stored results feed the Overview without new Searches. */
 export const SCHEDULE = {
   historyId: 'cc_lake_compression_history',

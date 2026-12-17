@@ -39,7 +39,8 @@ function historyRows() {
   return rows;
 }
 
-const state = { kv: new Map(), saved: new Map(), jobs: new Map(), scheduled: [], scheduledFails: false, searchPosts: 0, seq: 0 };
+const SEARCH_PACK = 'cc-lake-compression-searches';
+const state = { kv: new Map(), saved: new Map(), packSaved: new Map(), searchPack: false, jobs: new Map(), scheduled: [], scheduledFails: false, searchPosts: 0, seq: 0 };
 
 function resultsFor(query) {
   if (query.includes('cribl_metrics') && query.includes('total.out_bytes')) return historyRows();
@@ -72,20 +73,43 @@ async function api(req, res, path, url) {
   if (path === '/products/stream/groups') return json(res, 200, { items: [{ id: 'default', name: 'default' }], count: 1 });
   if (path === '/m/default/system/outputs') return json(res, 200, { items: outputs, count: outputs.length });
   if (path === '/m/default/packs') return json(res, 200, { items: [], count: 0 });
-  if (path === '/m/default_search/search/saved') {
-    if (method === 'POST') {
-      const body = JSON.parse(await readBody(req));
-      state.saved.set(body.id, body);
-      return json(res, 200, { items: [body], count: 1 });
-    }
-    return json(res, 200, { items: [...state.saved.values()], count: state.saved.size });
+  if (path === '/m/default_search/packs') {
+    if (method === 'POST') state.searchPack = true;
+    const items = state.searchPack ? [{ id: SEARCH_PACK, version: '1.0.0' }] : [];
+    return json(res, 200, { items, count: items.length });
   }
-  const savedMatch = path.match(/^\/m\/default_search\/search\/saved\/([^/]+)$/);
-  if (savedMatch) {
-    const id = decodeURIComponent(savedMatch[1]);
-    if (method === 'DELETE') state.saved.delete(id);
-    if (method === 'PATCH') state.saved.set(id, JSON.parse(await readBody(req)));
-    return json(res, 200, { items: [state.saved.get(id)].filter(Boolean), count: 1 });
+  if (path === `/m/default_search/packs/${SEARCH_PACK}` && method === 'DELETE') {
+    state.searchPack = false;
+    state.packSaved.clear();
+    return json(res, 200, { items: [], count: 0 });
+  }
+  const moveMatch = path.match(/^\/m\/default_search\/search\/saved\/([^/]+)\/move$/);
+  if (moveMatch && method === 'PUT') {
+    const id = decodeURIComponent(moveMatch[1]);
+    const { context } = JSON.parse(await readBody(req));
+    if (!state.saved.has(id) || context?.type !== 'pack' || context.id !== SEARCH_PACK || !state.searchPack) return json(res, 400, { message: 'Cannot move' });
+    state.packSaved.set(id, state.saved.get(id));
+    state.saved.delete(id);
+    return json(res, 200, { items: [state.packSaved.get(id)], count: 1 });
+  }
+  const savedList = path.match(/^\/m\/default_search(\/p\/[^/]+)?\/search\/saved$/);
+  const savedItem = path.match(/^\/m\/default_search(\/p\/[^/]+)?\/search\/saved\/([^/]+)$/);
+  if (savedList || savedItem) {
+    const inPack = Boolean((savedList ?? savedItem)[1]);
+    if (inPack && !state.searchPack) return json(res, 404, { message: 'Pack not found' });
+    const store = inPack ? state.packSaved : state.saved;
+    if (savedList) {
+      if (method === 'POST') {
+        const body = JSON.parse(await readBody(req));
+        store.set(body.id, body);
+        return json(res, 200, { items: [body], count: 1 });
+      }
+      return json(res, 200, { items: [...store.values()], count: store.size });
+    }
+    const id = decodeURIComponent(savedItem[2]);
+    if (method === 'DELETE') store.delete(id);
+    if (method === 'PATCH') store.set(id, JSON.parse(await readBody(req)));
+    return json(res, 200, { items: [store.get(id)].filter(Boolean), count: 1 });
   }
   if (path === '/m/default_search/search/jobs') {
     if (method === 'POST') {
@@ -179,8 +203,9 @@ try {
   expect('second visit shows the snapshot without starting a Search job', state.searchPosts === before && has(html, 'web_logs'));
 
   const scheduledSaved = { enabled: true, cronSchedule: '5 */4 * * *', tz: 'UTC', keepLastN: 2 };
-  state.saved.set('cc_lake_compression_history', { id: 'cc_lake_compression_history', name: 'Lake compression - Stream volume history', query: 'x', schedule: scheduledSaved });
-  state.saved.set('cc_lake_compression_files', { id: 'cc_lake_compression_files', name: 'Lake compression - files per Dataset', query: 'y', schedule: scheduledSaved });
+  state.searchPack = true;
+  state.packSaved.set('cc_lake_compression_history', { id: 'cc_lake_compression_history', name: 'Lake compression - Stream volume history', query: 'x', schedule: scheduledSaved });
+  state.packSaved.set('cc_lake_compression_files', { id: 'cc_lake_compression_files', name: 'Lake compression - files per Dataset', query: 'y', schedule: scheduledSaved });
   state.scheduledFails = true;
   html = await dom('/');
   expect('a failed scheduled-runs lookup is shown and keeps the snapshot', state.searchPosts === before && has(html, 'Could not check for newer scheduled results'));
@@ -205,7 +230,11 @@ try {
   html = await dom('/datasets/missing');
   expect('unknown Dataset shows not found', has(html, 'Dataset not found'));
 
-  state.saved.clear();
+  html = await dom('/settings/preferences');
+  expect('Preferences lists the saved searches in the Search Pack', has(html, `in the Pack ${SEARCH_PACK}`) && has(html, 'cc_lake_compression_history'));
+
+  state.searchPack = false;
+  state.packSaved.clear();
   const settingsBefore = state.searchPosts;
   html = await dom('/settings/preferences');
   expect('Preferences tab renders the schedule and the cost rate', has(html, 'Scheduled refresh') && has(html, 'Storage cost rate') && has(html, 'Set up schedule'));
@@ -219,6 +248,7 @@ try {
     'a saved custom cron reopens as a custom schedule with a cron field per Search',
     has(html, 'Custom cron per Search') && has(html, 'Stream volume history cron (UTC)') && has(html, 'Files per Dataset cron (UTC)') && has(html, '4 runs a day'),
   );
+  expect('saved searches from before the Search Pack show as outside it, to move on the next save', has(html, '(outside the Pack)') && has(html, 'Search Pack yet'));
 
   const shots = process.env.SMOKE_SCREENSHOTS;
   if (shots) {

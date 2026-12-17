@@ -1,7 +1,11 @@
 import { SEARCH_GROUP } from '../config.ts';
 import { requestJson } from './http.ts';
+import type { PackCreateBody } from './stream.ts';
+import type { ListEnvelope, PackInfo } from './types.ts';
 
-const savedPath = `/m/${SEARCH_GROUP}/search/saved`;
+/** Saved searches inside the Search Pack `packId`, or outside every Pack without one. */
+const savedPath = (packId: string | undefined) => `/m/${SEARCH_GROUP}${packId === undefined ? '' : `/p/${encodeURIComponent(packId)}`}/search/saved`;
+const packsPath = `/m/${SEARCH_GROUP}/packs`;
 
 /** SavedQuery (subset). Only fields from the bundled OpenAPI schema. */
 export type SavedSearch = {
@@ -21,19 +25,38 @@ export type SavedSearch = {
   };
 };
 
-export async function listSavedSearches(signal?: AbortSignal): Promise<SavedSearch[]> {
-  const response = await requestJson<{ items?: SavedSearch[] }>('GET', savedPath, undefined, signal);
+export async function listSavedSearches(packId: string | undefined, signal?: AbortSignal): Promise<SavedSearch[]> {
+  const response = await requestJson<{ items?: SavedSearch[] }>('GET', savedPath(packId), undefined, signal);
   return response?.items ?? [];
 }
 
-export async function createSavedSearch(saved: SavedSearch, signal?: AbortSignal): Promise<void> {
-  await requestJson('POST', savedPath, saved, signal);
+export async function createSavedSearch(saved: SavedSearch, packId: string | undefined, signal?: AbortSignal): Promise<void> {
+  await requestJson('POST', savedPath(packId), saved, signal);
 }
 
-export async function updateSavedSearch(saved: SavedSearch, signal?: AbortSignal): Promise<void> {
-  await requestJson('PATCH', `${savedPath}/${encodeURIComponent(saved.id)}`, saved, signal);
+export async function updateSavedSearch(saved: SavedSearch, packId: string | undefined, signal?: AbortSignal): Promise<void> {
+  await requestJson('PATCH', `${savedPath(packId)}/${encodeURIComponent(saved.id)}`, saved, signal);
 }
 
-export async function deleteSavedSearch(id: string, signal?: AbortSignal): Promise<void> {
-  await requestJson('DELETE', `${savedPath}/${encodeURIComponent(id)}`, undefined, signal);
+export async function deleteSavedSearch(id: string, packId: string | undefined, signal?: AbortSignal): Promise<void> {
+  await requestJson('DELETE', `${savedPath(packId)}/${encodeURIComponent(id)}`, undefined, signal);
+}
+
+/** Moves a saved search from outside every Pack into the Search Pack `packId`, keeping its ID. */
+export async function moveSavedSearchIntoPack(id: string, packId: string, signal?: AbortSignal): Promise<void> {
+  await requestJson('PUT', `${savedPath(undefined)}/${encodeURIComponent(id)}/move`, { context: { id: packId, type: 'pack' } }, signal);
+}
+
+export async function listSearchPacks(signal?: AbortSignal): Promise<PackInfo[]> {
+  const response = await requestJson<ListEnvelope<PackInfo>>('GET', packsPath, undefined, signal);
+  return response?.items ?? [];
+}
+
+/** POST /packs without `source` creates an empty Pack. */
+export async function createSearchPack(body: PackCreateBody, signal?: AbortSignal): Promise<void> {
+  await requestJson('POST', packsPath, body, signal);
+}
+
+export async function deleteSearchPack(packId: string, signal?: AbortSignal): Promise<void> {
+  await requestJson('DELETE', `${packsPath}/${encodeURIComponent(packId)}`, undefined, signal);
 }

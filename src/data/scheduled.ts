@@ -1,20 +1,30 @@
 import { errorMessage } from '../api/http.ts';
 import { kvGet, kvPut } from '../api/kv.ts';
-import { createSavedSearch, deleteSavedSearch, listSavedSearches, updateSavedSearch, type SavedSearch } from '../api/savedSearch.ts';
+import {
+  createSavedSearch,
+  createSearchPack,
+  deleteSavedSearch,
+  deleteSearchPack,
+  listSavedSearches,
+  listSearchPacks,
+  moveSavedSearchIntoPack,
+  updateSavedSearch,
+  type SavedSearch,
+} from '../api/savedSearch.ts';
 import { listScheduledJobs, readResults, type ScheduledJob } from '../api/search.ts';
-import { SCHEDULE, SCHEDULED_JOBS_LIMIT, SCHEDULED_JOBS_PAGES } from '../config.ts';
+import { SCHEDULE, SCHEDULED_JOBS_LIMIT, SCHEDULED_JOBS_PAGES, SEARCH_PACK } from '../config.ts';
 import type { FileCounts } from '../domain/coverage.ts';
 import { OWNED_SAVED_IDS, plannedSearches, runStatus, type RunStatus, type SchedulePlan } from '../domain/schedule.ts';
 
 export type ScheduledRuns = { history: RunStatus; pack: RunStatus; files: RunStatus };
 
 /**
- * Reads scheduled jobs, newest first, until each of the saved searches has a completed run or the list ends. Without saved searches
- * it sends no request. Starts no Search.
+ * Reads up to `pages` pages of scheduled jobs, newest first, until each of the saved searches has a completed run or the list
+ * ends. Without saved searches it sends no request. Starts no Search.
  */
-async function runsOf(savedIds: readonly string[], signal?: AbortSignal): Promise<ScheduledRuns> {
+async function runsOf(savedIds: readonly string[], pages: number, signal?: AbortSignal): Promise<ScheduledRuns> {
   const jobs: ScheduledJob[] = [];
-  for (let page = 0; savedIds.length > 0 && page < SCHEDULED_JOBS_PAGES; page += 1) {
+  for (let page = 0; savedIds.length > 0 && page < pages; page += 1) {
     const items = await listScheduledJobs(page * SCHEDULED_JOBS_LIMIT, signal);
     jobs.push(...items);
     if (items.length < SCHEDULED_JOBS_LIMIT || savedIds.every((id) => runStatus(jobs, id).completed)) break;
@@ -26,11 +36,24 @@ async function runsOf(savedIds: readonly string[], signal?: AbortSignal): Promis
   };
 }
 
-const ownedSaved = (list: SavedSearch[]) => list.filter((entry) => OWNED_SAVED_IDS.includes(entry.id));
+const owned = (list: SavedSearch[]) => list.filter((entry) => OWNED_SAVED_IDS.includes(entry.id));
 
-/** The latest runs of the App's saved searches. */
+/** The App's saved searches in its Search Pack, and outside it from before 1.2.10 or where Cribl refused the Pack. */
+async function findSaved(signal?: AbortSignal): Promise<{ packInstalled: boolean; inPack: SavedSearch[]; outsidePack: SavedSearch[] }> {
+  const [packs, outside] = await Promise.all([listSearchPacks(signal), listSavedSearches(undefined, signal)]);
+  const packInstalled = packs.some((pack) => pack.id === SEARCH_PACK.id);
+  const inPack = packInstalled ? await listSavedSearches(SEARCH_PACK.id, signal) : [];
+  return { packInstalled, inPack: owned(inPack), outsidePack: owned(outside) };
+}
+
+/**
+ * The latest runs of the App's saved searches. Search Users see only their own saved searches, so when none of the App's are
+ * visible this still reads one page of scheduled jobs.
+ */
 export async function loadScheduledRuns(signal?: AbortSignal): Promise<ScheduledRuns> {
-  return runsOf(ownedSaved(await listSavedSearches(signal)).map((entry) => entry.id), signal);
+  const found = await findSaved(signal).catch(() => undefined);
+  const ids = [...new Set([...(found?.inPack ?? []), ...(found?.outsidePack ?? [])].map((entry) => entry.id))];
+  return ids.length > 0 ? runsOf(ids, SCHEDULED_JOBS_PAGES, signal) : runsOf(OWNED_SAVED_IDS, 1, signal);
 }
 
 export async function readRunRows<T>(jobId: string, signal?: AbortSignal): Promise<T[]> {
@@ -38,35 +61,88 @@ export async function readRunRows<T>(jobId: string, signal?: AbortSignal): Promi
 }
 
 export type ScheduleState = {
-  /** The App's saved searches that exist in Cribl Search, by ID. */
+  /** The App's saved searches by ID; the one in the Search Pack wins over one with the same ID outside it. */
   saved: Map<string, SavedSearch>;
+  packInstalled: boolean;
+  /** IDs of the App's saved searches in its Search Pack. */
+  inPack: Set<string>;
+  /** IDs of the App's saved searches outside the Search Pack. Saving the schedule moves them into it. */
+  outsidePack: Set<string>;
   runs: ScheduledRuns | undefined;
   runsError: string | undefined;
 };
 
 export async function loadScheduleState(signal?: AbortSignal): Promise<ScheduleState> {
-  const saved = new Map(ownedSaved(await listSavedSearches(signal)).map((entry) => [entry.id, entry]));
-  const runs = await runsOf([...saved.keys()], signal).then(
+  const { packInstalled, inPack, outsidePack } = await findSaved(signal);
+  const saved = new Map([...outsidePack, ...inPack].map((entry) => [entry.id, entry]));
+  const runs = await runsOf([...saved.keys()], SCHEDULED_JOBS_PAGES, signal).then(
     (value) => ({ value, error: undefined }),
     (error: unknown) => ({ value: undefined, error: errorMessage(error) }),
   );
-  return { saved, runs: runs.value, runsError: runs.error };
+  return {
+    saved,
+    packInstalled,
+    inPack: new Set(inPack.map((entry) => entry.id)),
+    outsidePack: new Set(outsidePack.map((entry) => entry.id)),
+    runs: runs.value,
+    runsError: runs.error,
+  };
 }
 
-/** Creates or updates the planned saved searches and removes the App's saved searches the plan no longer includes. */
-export async function applySchedule(plan: SchedulePlan, existing: ReadonlyMap<string, SavedSearch>, signal?: AbortSignal): Promise<void> {
-  const planned = plannedSearches(plan);
+/** Creates or updates the planned saved searches where `existing` lives, and removes the ones the plan no longer includes. */
+async function syncSaved(planned: SavedSearch[], existing: ReadonlySet<string>, packId: string | undefined, signal?: AbortSignal): Promise<void> {
   for (const search of planned) {
-    if (existing.has(search.id)) await updateSavedSearch(search, signal);
-    else await createSavedSearch(search, signal);
+    if (existing.has(search.id)) await updateSavedSearch(search, packId, signal);
+    else await createSavedSearch(search, packId, signal);
   }
-  for (const id of existing.keys()) {
-    if (!planned.some((search) => search.id === id)) await deleteSavedSearch(id, signal);
+  for (const id of existing) {
+    if (!planned.some((search) => search.id === id)) await deleteSavedSearch(id, packId, signal);
   }
 }
 
-export async function removeSchedule(existing: ReadonlyMap<string, SavedSearch>, signal?: AbortSignal): Promise<void> {
-  for (const id of existing.keys()) await deleteSavedSearch(id, signal);
+export type ApplyResult = { inPack: boolean; packProblem: string | undefined };
+
+/**
+ * Saves the planned saved searches in the App's Search Pack, creating the Pack first. The App's saved searches outside it move in
+ * when still planned; the rest are deleted only after the Pack holds the plan, so a failed step loses no schedule. When Cribl
+ * refuses the Pack, or the first move, they are saved outside it.
+ */
+export async function applySchedule(plan: SchedulePlan, state: ScheduleState, signal?: AbortSignal): Promise<ApplyResult> {
+  const planned = plannedSearches(plan);
+  const keepOutside = async (error: unknown): Promise<ApplyResult> => {
+    await syncSaved(planned, state.outsidePack, undefined, signal);
+    return { inPack: false, packProblem: errorMessage(error) };
+  };
+  if (!state.packInstalled) {
+    try {
+      await createSearchPack({ ...SEARCH_PACK }, signal);
+    } catch (error) {
+      return keepOutside(error);
+    }
+  }
+  const moved = new Set<string>();
+  for (const id of state.outsidePack) {
+    if (state.inPack.has(id) || !planned.some((search) => search.id === id)) continue;
+    try {
+      await moveSavedSearchIntoPack(id, SEARCH_PACK.id, signal);
+    } catch (error) {
+      if (state.inPack.size > 0 || moved.size > 0) throw error;
+      return keepOutside(error);
+    }
+    moved.add(id);
+  }
+  await syncSaved(planned, new Set([...state.inPack, ...moved]), SEARCH_PACK.id, signal);
+  for (const id of state.outsidePack) {
+    if (!moved.has(id)) await deleteSavedSearch(id, undefined, signal);
+  }
+  return { inPack: true, packProblem: undefined };
+}
+
+/** Deletes the App's saved searches, then its Search Pack. */
+export async function removeSchedule(state: ScheduleState, signal?: AbortSignal): Promise<void> {
+  for (const id of state.inPack) await deleteSavedSearch(id, SEARCH_PACK.id, signal);
+  for (const id of state.outsidePack) await deleteSavedSearch(id, undefined, signal);
+  if (state.packInstalled) await deleteSearchPack(SEARCH_PACK.id, signal);
 }
 
 const FILE_COUNTS_KEY = 'file-sizes/latest';

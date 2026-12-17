@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.10
+
+- The scheduled saved searches live in the App's own Cribl Search Pack, `cc-lake-compression-searches`, instead of among everyone's saved searches. **Save the schedule in Settings → Preferences** to move them: the App creates the Pack and moves its saved searches into it with the same IDs (`PUT /search/saved/{id}/move`), behind a confirmation. If Cribl refuses to create the Pack or to move the first saved search (Packs are a Preview feature in Cribl Search), the saved searches stay outside it and the App says why.
+- **Remove schedule** deletes the saved searches and the Search Pack.
+- Preferences shows where each saved search lives; saved searches still outside the Pack show as out of date until the next save.
+- Scheduled runs match their saved search when the ID appears as a whole word in the job's `correlationId` or job ID, because how a Pack qualifies these IDs is not documented.
+- When none of the App's saved searches is visible (Search Users see only their own), opening the App still reads one page of scheduled jobs instead of none.
+- New policies for the Search Pack, its saved searches, and moving the App's three saved searches into it.
+
 ## 1.2.9
 
 - Fix: the Overview never used the scheduled results. Cribl Search rejected the App's scheduled-jobs request with HTTP 400 ("'offset' is required when 'limit' is provided"), and opening the App hid that error, so it kept the view from the last time the Searches ran. The request now sends `offset`, and pages back through up to 1,000 scheduled jobs until it finds the latest run of each of the App's saved searches. A Workspace without the App's saved searches makes no jobs request.

@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, describe, it } from 'node:test';
-import { PACK, SCHEDULE } from '../config.ts';
+import { PACK, SCHEDULE, SEARCH_PACK } from '../config.ts';
 import { createLakeDataset, listLakeDatasets } from './lake.ts';
-import { createSavedSearch, deleteSavedSearch, listSavedSearches, updateSavedSearch } from './savedSearch.ts';
+import {
+  createSavedSearch,
+  createSearchPack,
+  deleteSavedSearch,
+  deleteSearchPack,
+  listSavedSearches,
+  listSearchPacks,
+  moveSavedSearchIntoPack,
+  updateSavedSearch,
+} from './savedSearch.ts';
 import { listScheduledJobs, runSearch } from './search.ts';
 import {
   commitFiles,
@@ -110,13 +119,19 @@ describe('config/policies.yml', () => {
     await commitFiles(group, 'm', ['f']);
     await runSearch({ query: 'q', earliest: '-1h', latest: 'now' });
     await listScheduledJobs(0);
-    await listSavedSearches();
     const saved = { name: 'n', query: 'q', earliest: '-1h', latest: 'now' };
-    await createSavedSearch({ id: SCHEDULE.historyId, ...saved });
-    for (const id of [SCHEDULE.historyId, SCHEDULE.packId, SCHEDULE.filesId]) {
-      await updateSavedSearch({ id, ...saved });
-      await deleteSavedSearch(id);
+    await listSearchPacks();
+    await createSearchPack({ ...SEARCH_PACK });
+    await deleteSearchPack(SEARCH_PACK.id);
+    for (const packId of [undefined, SEARCH_PACK.id]) {
+      await listSavedSearches(packId);
+      await createSavedSearch({ id: SCHEDULE.historyId, ...saved }, packId);
+      for (const id of [SCHEDULE.historyId, SCHEDULE.packId, SCHEDULE.filesId]) {
+        await updateSavedSearch({ id, ...saved }, packId);
+        await deleteSavedSearch(id, packId);
+      }
     }
+    for (const id of [SCHEDULE.historyId, SCHEDULE.packId, SCHEDULE.filesId]) await moveSavedSearchIntoPack(id, SEARCH_PACK.id);
 
     const policies = readPolicies();
     const undeclared = calls.filter(
@@ -124,8 +139,8 @@ describe('config/policies.yml', () => {
     );
     assert.deepEqual(undeclared, []);
 
-    // Never called directly: the platform needs it to include the App's Pack in GET /m/*/packs.
-    const listVisibility = new Set([`GET /m/*/packs/${PACK.id}`]);
+    // Never called directly: the platform needs them to include the App's Packs in GET /m/*/packs.
+    const listVisibility = new Set([`GET /m/*/packs/${PACK.id}`, `GET /m/default_search/packs/${SEARCH_PACK.id}`]);
     const unused = policies.flatMap((policy) =>
       policy.object.endsWith('/*')
         ? []

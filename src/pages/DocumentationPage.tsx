@@ -41,8 +41,9 @@ export function DocumentationPage() {
           <h2>Fast opening with a schedule</h2>
           <p>
             The App saves the last Overview and shows it right away on the next visit. With a scheduled refresh (Settings → Preferences),
-            saved searches in Cribl Search measure the volume on a schedule and the App reads their cached results, so opening it runs no
-            Search. The header says when the cached results are from. Run Searches now measures again and can take several minutes.
+            saved searches in the App&apos;s Cribl Search Pack measure the volume on a schedule and the App reads their cached results, so
+            opening it runs no Search. The header says when the cached results are from. Run Searches now measures again and can take
+            several minutes.
           </p>
 
           <h2>Growth and cost</h2>
